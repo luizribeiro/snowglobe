@@ -668,7 +668,9 @@ esac
             .await
             .unwrap();
 
-        let file = |name: &str| host.state.path().join(name).display().to_string();
+        // readlink -f resolves the temp dir too, as /var is /private/var on macOS
+        let state = std::fs::canonicalize(host.state.path()).unwrap();
+        let file = |name: &str| state.join(name).display().to_string();
         assert_eq!(
             check.reasons,
             vec![
