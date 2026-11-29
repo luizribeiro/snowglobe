@@ -158,7 +158,8 @@ mod tests {
     async fn test_tool_runs_without_a_flake() {
         let stdout = NixCommand::tool("nix", ["--version"]).run().await.unwrap();
 
-        assert!(String::from_utf8_lossy(&stdout).starts_with("nix (Nix)"));
+        // "nix (Nix) 2.x", "nix (Determinate Nix 3.x) 2.x", "nix (Lix, like Nix) 2.x"
+        assert!(String::from_utf8_lossy(&stdout).starts_with("nix ("));
     }
 
     async fn failed_stderr(command: NixCommand) -> String {
