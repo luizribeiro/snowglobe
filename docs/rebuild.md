@@ -61,6 +61,8 @@ While the build runs, snow refreshes sudo's timestamp every minute in the backgr
 
 If sudo is configured never to remember a password (`timestamp_timeout=0`), snow can't keep it, and sudo may ask again at each step that needs root.
 
+A nix-darwin activation can run sudo itself. Homebrew does for casks that need root, such as those with a `.pkg` installer, and every `brew` command makes sudo forget the password first, so sudo asks again. snow therefore stops the progress display while a nix-darwin system activates and shows the activation's output on the terminal, so the prompt appears on its own line after the Homebrew output that leads to it. With `--quiet`, that output stays hidden and only the prompt shows.
+
 If sudo needs a password and standard input isn't a terminal, for example in a script or a CI job, `snow rebuild` fails before building, saying there is no terminal to ask on. Either run it from a terminal, or let the user run sudo without a password.
 
 ## When the new system needs a reboot

@@ -339,11 +339,21 @@ exec "$@"
 
         /// A session that has the password already, for backends' tests
         pub fn session(&self) -> Arc<Sudo> {
+            self.session_with(false, Arc::new(Pauses::default()))
+        }
+
+        /// As `session`, run from a terminal whose pauses it records
+        pub fn session_on_terminal(&self) -> (Arc<Sudo>, Arc<Pauses>) {
+            let pauses = Arc::new(Pauses::default());
+            (self.session_with(true, pauses.clone()), pauses)
+        }
+
+        fn session_with(&self, has_terminal: bool, terminal: Arc<Pauses>) -> Arc<Sudo> {
             self.set("remembers");
             Arc::new(Sudo {
                 access: Access::Remembered,
-                options: self.options(false, false),
-                terminal: Arc::new(Pauses::default()),
+                options: self.options(false, has_terminal),
+                terminal,
                 asking: tokio::sync::Mutex::new(()),
                 _keepalive: None,
             })

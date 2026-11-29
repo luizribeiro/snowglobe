@@ -125,9 +125,10 @@ impl DeployBackend for LocalDeployBackend {
                 Prompts::Never,
                 "execute switch-to-configuration",
             ),
+            // Homebrew's bundle step runs sudo itself for casks that need root
             SystemType::Darwin => (
                 vec![format!("{}/activate", store_path.as_str())],
-                Prompts::Never,
+                Prompts::Maybe,
                 "execute activate script",
             ),
         };
@@ -336,6 +337,50 @@ mod tests {
             .calls()
             .iter()
             .any(|call| call.contains("switch-to-configuration")));
+    }
+
+    /// What the terminal saw while the backend switched to `system_type`,
+    /// and the commands sudo ran
+    async fn switch_on_terminal(system_type: SystemType) -> (Vec<String>, Vec<String>) {
+        let sudo = FakeSudo::new().with("pretends");
+        let (session, pauses) = sudo.session_on_terminal();
+        let backend = LocalDeployBackend::new(session).with_quiet();
+        let system = create_test_store_path("/nix/store/36vm-system-bravo");
+
+        backend
+            .activate(
+                &create_test_target("bravo"),
+                &system,
+                ActivationMode::Switch,
+                system_type,
+            )
+            .await
+            .unwrap();
+
+        let seen = pauses.0.lock().clone();
+        (seen, commands_run(&sudo))
+    }
+
+    #[tokio::test]
+    async fn test_darwin_activation_hands_over_the_terminal() {
+        let (pauses, commands) = switch_on_terminal(SystemType::Darwin).await;
+
+        assert_eq!(pauses, vec!["pause Command", "resume"]);
+        assert_eq!(
+            commands.last().unwrap(),
+            "-n /nix/store/36vm-system-bravo/activate"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_nixos_activation_keeps_the_view() {
+        let (pauses, commands) = switch_on_terminal(SystemType::NixOS).await;
+
+        assert!(pauses.is_empty());
+        assert_eq!(
+            commands.last().unwrap(),
+            "-n /nix/store/36vm-system-bravo/bin/switch-to-configuration switch"
+        );
     }
 
     #[tokio::test]
