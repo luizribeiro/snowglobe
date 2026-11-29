@@ -3,7 +3,7 @@
 use crate::error::{DeployError, Result};
 use crate::nix::{ActivationMode, SystemType};
 use crate::process::{CommandResult, OutputMode};
-use crate::sudo::Sudo;
+use crate::sudo::{Prompts, Sudo};
 
 pub fn activation_mode_to_string(mode: ActivationMode) -> &'static str {
     match mode {
@@ -101,10 +101,11 @@ pub(crate) async fn run_as_root(
     host: &str,
     command: &[&str],
     output_mode: OutputMode,
+    prompts: Prompts,
     doing: &str,
 ) -> crate::error::Result<CommandResult> {
     let result = sudo
-        .run(command, output_mode)
+        .run(command, output_mode, prompts)
         .await?
         .map_err(|e| DeployError::Failed {
             host: host.to_string(),

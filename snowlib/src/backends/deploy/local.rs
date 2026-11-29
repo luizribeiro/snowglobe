@@ -2,7 +2,7 @@ use crate::error::{DeployError, Result};
 use crate::nix::{ActivationMode, StorePath, SystemType};
 use crate::process::OutputMode;
 use crate::ssh_options::{run_bounded, PROBE_TIMEOUT};
-use crate::sudo::Sudo;
+use crate::sudo::{Prompts, Sudo};
 use async_trait::async_trait;
 use std::path::Path;
 use std::sync::Arc;
@@ -48,8 +48,14 @@ impl LocalDeployBackend {
         self.with_output_mode(OutputMode::Capture)
     }
 
-    async fn run_as_root(&self, host: &str, command: &[&str], doing: &str) -> Result<()> {
-        run_as_root(&self.sudo, host, command, self.output_mode, doing).await?;
+    async fn run_as_root(
+        &self,
+        host: &str,
+        command: &[&str],
+        prompts: Prompts,
+        doing: &str,
+    ) -> Result<()> {
+        run_as_root(&self.sudo, host, command, self.output_mode, prompts, doing).await?;
         Ok(())
     }
 }
@@ -101,25 +107,33 @@ impl DeployBackend for LocalDeployBackend {
                 "--set",
                 store_path.as_str(),
             ];
-            self.run_as_root(&target.hostname, &set_profile, "update system profile")
-                .await?;
+            self.run_as_root(
+                &target.hostname,
+                &set_profile,
+                Prompts::Never,
+                "update system profile",
+            )
+            .await?;
         }
 
-        let (activation, doing) = match system_type {
+        let (activation, prompts, doing) = match system_type {
             SystemType::NixOS => (
                 vec![
                     format!("{}/bin/switch-to-configuration", store_path.as_str()),
                     activation_mode_to_string(mode).to_string(),
                 ],
+                Prompts::Never,
                 "execute switch-to-configuration",
             ),
             SystemType::Darwin => (
                 vec![format!("{}/activate", store_path.as_str())],
+                Prompts::Never,
                 "execute activate script",
             ),
         };
         let activation: Vec<&str> = activation.iter().map(String::as_str).collect();
-        self.run_as_root(&target.hostname, &activation, doing).await
+        self.run_as_root(&target.hostname, &activation, prompts, doing)
+            .await
     }
 }
 

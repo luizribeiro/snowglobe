@@ -20,8 +20,16 @@ const KEEPALIVE_EVERY: Duration = Duration::from_secs(60);
 pub enum SudoPrompt {
     /// sudo asks for the password, then remembers it
     Password,
-    /// sudo remembers no password, so it may ask while the command runs
+    /// sudo, or the command itself, may ask while the command runs
     Command,
+}
+
+/// Whether a command run as root may itself ask for input. One that may is
+/// handed the terminal while it runs, if snow has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompts {
+    Never,
+    Maybe,
 }
 
 /// Whatever draws on the terminal: it stops between `pause` and `resume`,
@@ -157,8 +165,7 @@ impl Sudo {
         Ok(sudo)
     }
 
-    /// Runs `command` as root. Only Inherit output shows what sudo asks
-    /// while it runs, so a forgetful sudo turns Display into Inherit.
+    /// Runs `command` as root.
     ///
     /// The outer error is sudo's, with its own help; the inner one is
     /// starting the command, which callers word for what it does.
@@ -166,23 +173,33 @@ impl Sudo {
         &self,
         command: &[&str],
         output_mode: OutputMode,
+        prompts: Prompts,
     ) -> Result<std::io::Result<CommandResult>> {
         let Some((program, args)) = command.split_first() else {
             return Ok(Err(std::io::Error::other("no command to run as root")));
         };
+        if self.access == Access::Remembered {
+            self.refresh().await?;
+        }
+        let on_terminal = self.on_terminal(prompts, output_mode);
+        let _paused = on_terminal.map(|_| Paused::new(self.terminal.as_ref(), SudoPrompt::Command));
+        let output_mode = on_terminal.unwrap_or(output_mode);
         Ok(match self.access {
             Access::Root => run_command(program, args, output_mode, None, None, &[]).await,
             Access::Remembered => {
-                self.refresh().await?;
                 let args: Vec<&str> = ["-n"].iter().chain(command).copied().collect();
                 self.options.program.run(&args, output_mode).await
             }
-            Access::Forgetful => {
-                let _paused = Paused::new(self.terminal.as_ref(), SudoPrompt::Command);
-                let output_mode = shown_with_prompts(output_mode);
-                self.options.program.run(command, output_mode).await
-            }
+            Access::Forgetful => self.options.program.run(command, output_mode).await,
         })
+    }
+
+    /// The output mode of a command that gets the terminal, or None if the
+    /// view keeps drawing. Without a terminal nobody could answer.
+    fn on_terminal(&self, prompts: Prompts, output_mode: OutputMode) -> Option<OutputMode> {
+        let may_ask = self.access == Access::Forgetful
+            || (prompts == Prompts::Maybe && self.options.has_terminal);
+        may_ask.then(|| shown_with_prompts(output_mode))
     }
 
     /// A user may run commands without a password yet need one for
@@ -386,7 +403,7 @@ mod tests {
 
     async fn stdout_of(sudo: &Sudo, command: &[&str]) -> String {
         let result = sudo
-            .run(command, OutputMode::Capture)
+            .run(command, OutputMode::Capture, Prompts::Never)
             .await
             .unwrap()
             .unwrap();
@@ -460,7 +477,99 @@ mod tests {
             self::pauses(&pauses),
             vec!["pause Password", "resume", "pause Command", "resume"]
         );
+        assert_eq!(
+            sudo.on_terminal(Prompts::Never, OutputMode::Display),
+            Some(OutputMode::Inherit)
+        );
         assert_eq!(fake.calls().last().unwrap(), "echo switch");
+    }
+
+    async fn run_maybe_asking(sudo: &Sudo, command: &[&str]) {
+        let result = sudo
+            .run(command, OutputMode::Capture, Prompts::Maybe)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.status.success());
+    }
+
+    #[tokio::test]
+    async fn test_command_that_may_ask_gets_the_terminal() {
+        let fake = FakeSudo::new().with("remembers");
+        let (sudo, pauses) = start(&fake, false, true).await;
+        let sudo = sudo.unwrap();
+
+        run_maybe_asking(&sudo, &["true"]).await;
+
+        assert_eq!(self::pauses(&pauses), vec!["pause Command", "resume"]);
+        assert_eq!(fake.calls().last().unwrap(), "-n true");
+    }
+
+    #[tokio::test]
+    async fn test_command_that_may_ask_shows_display_output_on_the_terminal() {
+        let fake = FakeSudo::new().with("remembers");
+        let (sudo, _) = start(&fake, false, true).await;
+        let sudo = sudo.unwrap();
+
+        let on_terminal = |prompts, mode| sudo.on_terminal(prompts, mode);
+
+        assert_eq!(
+            on_terminal(Prompts::Maybe, OutputMode::Display),
+            Some(OutputMode::Inherit)
+        );
+        assert_eq!(
+            on_terminal(Prompts::Maybe, OutputMode::Capture),
+            Some(OutputMode::Capture)
+        );
+        assert_eq!(on_terminal(Prompts::Never, OutputMode::Display), None);
+    }
+
+    /// Homebrew runs as the user even under a root snow, and its sudo asks
+    /// for that user's password
+    #[tokio::test]
+    async fn test_command_that_may_ask_gets_the_terminal_as_root_too() {
+        let fake = FakeSudo::new();
+        let (sudo, pauses) = start(&fake, true, true).await;
+        let sudo = sudo.unwrap();
+
+        run_maybe_asking(&sudo, &["true"]).await;
+
+        assert_eq!(self::pauses(&pauses), vec!["pause Command", "resume"]);
+        assert!(fake.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_command_that_may_ask_keeps_the_view_without_a_terminal() {
+        let fake = FakeSudo::new().with("remembers");
+        let (sudo, pauses) = start(&fake, false, false).await;
+        let sudo = sudo.unwrap();
+
+        run_maybe_asking(&sudo, &["true"]).await;
+
+        assert!(self::pauses(&pauses).is_empty());
+        assert_eq!(fake.calls().last().unwrap(), "-n true");
+    }
+
+    #[tokio::test]
+    async fn test_forgotten_password_is_asked_before_handing_over_the_terminal() {
+        let fake = FakeSudo::new();
+        let (sudo, pauses) = start(&fake, false, true).await;
+        let sudo = sudo.unwrap();
+
+        fake.unset("remembers");
+        run_maybe_asking(&sudo, &["true"]).await;
+
+        assert_eq!(
+            self::pauses(&pauses),
+            vec![
+                "pause Password",
+                "resume",
+                "pause Password",
+                "resume",
+                "pause Command",
+                "resume"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -512,7 +621,7 @@ mod tests {
 
         fake.unset("remembers");
         let error = sudo
-            .run(&["echo", "switch"], OutputMode::Capture)
+            .run(&["echo", "switch"], OutputMode::Capture, Prompts::Never)
             .await
             .unwrap_err();
 
@@ -529,8 +638,14 @@ mod tests {
         let (sudo, _) = start(&fake, true, true).await;
         let sudo = sudo.unwrap();
 
-        let failed = sudo.run(&["false"], OutputMode::Capture).await.unwrap();
-        let empty = sudo.run(&[], OutputMode::Capture).await.unwrap();
+        let failed = sudo
+            .run(&["false"], OutputMode::Capture, Prompts::Never)
+            .await
+            .unwrap();
+        let empty = sudo
+            .run(&[], OutputMode::Capture, Prompts::Never)
+            .await
+            .unwrap();
 
         assert!(!failed.unwrap().status.success());
         assert!(empty.is_err());

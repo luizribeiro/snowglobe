@@ -3,7 +3,7 @@ use crate::backends::deploy::{run_as_root, DeployTarget};
 use crate::error::{DeployError, Result};
 use crate::nix::{StorePath, SystemType};
 use crate::process::OutputMode;
-use crate::sudo::Sudo;
+use crate::sudo::{Prompts, Sudo};
 use async_trait::async_trait;
 use std::fs;
 use std::path::Path;
@@ -127,6 +127,7 @@ impl LocalRebootBackend {
             &target.hostname,
             &[&dry_activate_path, "dry-activate"],
             OutputMode::Capture,
+            Prompts::Never,
             "run dry-activate",
         )
         .await?;
@@ -179,6 +180,7 @@ impl RebootBackend for LocalRebootBackend {
             &target.hostname,
             command,
             OutputMode::Capture,
+            Prompts::Never,
             "reboot",
         )
         .await?;

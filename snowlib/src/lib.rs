@@ -43,7 +43,7 @@ pub use nix::{ActivationMode, Flake, StorePath, SystemType};
 pub use observer::{DeployObserver, HostEvent, LogObserver};
 pub use process::OutputMode;
 pub use reboot::RebootPolicy;
-pub use sudo::{Sudo, SudoPrompt, SudoTerminal};
+pub use sudo::{Prompts, Sudo, SudoPrompt, SudoTerminal};
 
 #[cfg(any(debug_assertions, feature = "test-utils"))]
 pub use backends::deploy::{DeploymentFixture, HostFixture, MockDeployBackend, OperationFixture};
