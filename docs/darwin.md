@@ -131,6 +131,15 @@ trusted-users = root deploy
 
 Then restart the Nix daemon (or reboot) for the change to take effect.
 
+## Homebrew
+
+If the Mac's configuration enables nix-darwin's `homebrew` module, activation runs `brew bundle` as `homebrew.user`. Some casks need root to install, upgrade or remove, such as those with a `.pkg` installer. Homebrew runs sudo for them itself, as `homebrew.user`, and every `brew` command makes sudo forget the password before it starts, so sudo has to ask for it:
+
+- With `snow rebuild` in a terminal, sudo asks there and you type the password. See [Rebuild the local machine](/snowglobe/rebuild/#sudo).
+- With `snow deploy`, nothing can answer, because the activation runs over SSH without a terminal. sudo fails with `a terminal is required to read the password`, `brew bundle` fails, and activation stops at the Homebrew step. The steps before it are already applied, and the ones after it don't run.
+
+To keep routine deployments from needing root, leave `homebrew.onActivation.upgrade` at its default, `false`. Activation then installs missing casks but doesn't upgrade installed ones, so a cask can need root only on the deployment that first installs or removes it. Make those changes with `snow rebuild` on the Mac, and upgrade casks there with `brew upgrade`.
+
 ## Rebuild a Mac locally
 
 `snow rebuild` works on a Mac as well. It builds `darwinConfigurations.<name>` for this machine, where the name is the output of `hostname -s`, and switches to it. Use `--host` if the configuration is named differently. Only switching is supported, there is no reboot check, and it uses your own sudo rather than the activation helper, so it works without the snowglobe module. See [Rebuild the local machine](/snowglobe/rebuild/).
@@ -150,6 +159,8 @@ The output should include `(root) NOPASSWD: /run/current-system/sw/bin/snowglobe
 **`nix-darwin can only switch, so your-mac can't boot`** (or `test`, `dry-activate`) means the deployment selected a Mac together with `--boot`, `--test` or `--dry-run`. Select only NixOS hosts for those modes.
 
 **`Host 'your-mac' has no networking.hostName`** means the host's `networking.hostName` is unset: nix-darwin leaves it `null`, and snow needs a name to connect to. `snow list` and deployments to other hosts still work, but this host fails before it is built. Set it in the host's configuration.
+
+**`sudo: a terminal is required to read the password`** during the `Homebrew bundle...` step means a cask needed root, which a deployment can't give it. See [Homebrew](#homebrew).
 
 **`nix copy` fails with a message about signatures or untrusted paths** means the deploy user isn't a trusted user. On Determinate Nix, set it in `/etc/nix/nix.custom.conf` as shown above.
 
