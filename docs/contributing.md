@@ -19,13 +19,13 @@ cd snowglobe
 nix develop        # or, with direnv: direnv allow (.envrc is `use flake .`)
 ```
 
-The shell provides the Rust toolchain and everything else the tests need, and installs a pre-commit hook that runs `cargo fmt --check`, `cargo clippy` with warnings denied, and `cargo test`.
+The shell provides the Rust toolchain and everything else the tests need, and installs a pre-commit hook that runs `cargo fmt --check`, `cargo clippy` with warnings denied, and `cargo test`. It leaves `.env` alone. Export any variables you need explicitly.
 
 Build and run the CLI from the checkout:
 
 ```bash
-cargo build
-cargo run --bin snow -- --help
+cargo build --locked
+cargo run --locked --bin snow -- --help
 ```
 
 If you have `SNOW_FLAKE` set for your own flake, unset it while developing. `snow` reads it, and a development build pointed at a real fleet can deploy to it.
@@ -37,7 +37,7 @@ There are several layers of tests. Each one catches problems that the layer belo
 ### Rust tests
 
 ```bash
-cargo test --workspace
+cargo test --workspace --locked
 ```
 
 Most of the deployment logic is tested here. Nix, SSH deploys, reboots and hooks sit behind backend traits with mock implementations, and a test observer records every event each host reports. That lets a test run a whole deployment, with phases, serial groups, hook failures and reboots, without Nix or SSH, and assert on exactly what each host did and in what order. The deployment tests live in [`snowlib/src/deploy/tests/`](https://github.com/luizribeiro/snowglobe/tree/main/snowlib/src/deploy/tests).
@@ -117,7 +117,15 @@ Comments explain why code is the way it is, not what it does; a well-named funct
 - Keep commits small, one idea each, with tests in the same commit as the code they test.
 - Keep history linear: rebase onto `main` and fast-forward, without merge commits.
 
-CI runs formatting, clippy, the Rust tests, the documentation build, `cargo audit`, every flake check including each VM test, and `nix flake check` on macOS. See [`.github/workflows/ci.yml`](https://github.com/luizribeiro/snowglobe/blob/main/.github/workflows/ci.yml).
+CI runs formatting, clippy, the Rust tests, the documentation and release builds, `cargo audit`, every flake check including each VM test, and `nix flake check` on macOS. Only pushes to `main` can write to the shared Cachix cache. See [`.github/workflows/ci.yml`](https://github.com/luizribeiro/snowglobe/blob/main/.github/workflows/ci.yml).
+
+## Dependencies
+
+CI and the pre-commit hook use `--locked` for Cargo builds, Clippy and tests. When changing dependencies, run `cargo build` to refresh `Cargo.lock` and include it in the same commit. To update a single package within its version constraints, use `cargo update -p <package>`.
+
+`cargo audit` checks `Cargo.lock` against the RustSec advisory database. It runs in CI and daily so newly published advisories surface even when the code hasn't changed.
+
+Dependabot groups weekly updates for Cargo and GitHub Actions separately. Pin external actions by full commit SHA and keep the version tag in a comment. The Rust toolchain comes from the nixpkgs revision in `flake.lock`. Update it with `nix flake update nixpkgs`.
 
 ## Releases
 

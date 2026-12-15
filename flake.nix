@@ -8,19 +8,11 @@
     ];
   };
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    systems.url = "github:nix-systems/default";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  outputs = { self, nixpkgs, systems, ... }:
+  outputs = { self, nixpkgs, ... }:
     let
-      # Define forEachSystem without referencing nixpkgs.lib to avoid circular deps
-      allSystems = import systems;
-      forEachSystem = f: builtins.listToAttrs (map
-        (system: { name = system; value = f system; })
-        allSystems
-      );
+      forEachSystem = nixpkgs.lib.genAttrs [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ];
       # Platforms we can build on: the CI runner and an Apple silicon Mac
       checkedSystems = [ "x86_64-linux" "aarch64-darwin" ];
       e2eFor = system: import ./nix/e2e {
@@ -163,13 +155,6 @@
 
             shellHook = ''
               export PATH="$PWD/target/debug:$PATH"
-
-              # Load .env file if it exists
-              if [ -f .env ]; then
-                set -a
-                source .env
-                set +a
-              fi
 
               # Install pre-commit hooks if not already installed
               if [ ! -f .git/hooks/pre-commit ] || ! grep -q "pre-commit" .git/hooks/pre-commit 2>/dev/null; then
