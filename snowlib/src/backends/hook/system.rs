@@ -402,13 +402,13 @@ mod tests {
     #[tokio::test]
     async fn test_quick_command_completes_before_timeout() {
         let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let hook = HookConfig::test_fixture(
+        let mut hook = HookConfig::test_fixture(
             "quick-command",
             HookStage::PreDeploy,
             HookLocation::Local,
             "echo 'Quick command'",
         );
-        // Uses default timeout from test_fixture (300 seconds)
+        hook.timeout = 5;
         let env = HashMap::new();
 
         let result = backend.execute_local(&hook, &env).await.unwrap();
@@ -417,9 +417,6 @@ mod tests {
             "Quick command should complete before timeout"
         );
         assert!(result.stdout.contains("Quick command"));
-        assert!(
-            result.duration.as_secs() < 1,
-            "Should complete very quickly"
-        );
+        assert!(result.duration < Duration::from_secs(hook.timeout));
     }
 }

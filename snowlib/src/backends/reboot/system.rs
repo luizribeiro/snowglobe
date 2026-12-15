@@ -402,17 +402,15 @@ case "$cmd" in
     ;;
   *boot_id*)
     if [ -e "$state/unreachable" ]; then cat "$state/unreachable" >&2; exit 255; fi
-    stale=$(cat "$state/stale_polls" 2>/dev/null || echo 0)
+    stale=0
+    if [ -e "$state/stale_polls" ]; then read -r stale < "$state/stale_polls"; fi
     if [ "$stale" -gt 0 ]; then
       echo $((stale - 1)) > "$state/stale_polls"
-      cat "$state/boot_id"
-      exit 0
-    fi
-    if [ -e "$state/next_boot_id" ]; then
+    elif [ -e "$state/next_boot_id" ]; then
       mv "$state/next_boot_id" "$state/boot_id"
       exit 255
     fi
-    cat "$state/boot_id"
+    read -r boot_id < "$state/boot_id" && echo "$boot_id"
     ;;
   *reboot*)
     {on_reboot}
@@ -566,14 +564,13 @@ esac
     #[tokio::test]
     async fn test_reboot_fails_when_host_keeps_same_boot_id() {
         let host = FakeHost::new("exit 0");
+        // Leave one full probe timeout between the first poll and the deadline.
+        let mut backend = host.backend(4);
+        backend.config.reboot_retry_interval = 2;
 
-        let err = host
-            .backend(2)
-            .reboot_and_wait(&fake_target())
-            .await
-            .unwrap_err();
-
-        assert!(reboot_not_confirmed_reason(err).contains("boot ID is unchanged"));
+        let err = backend.reboot_and_wait(&fake_target()).await.unwrap_err();
+        let reason = reboot_not_confirmed_reason(err);
+        assert!(reason.contains("boot ID is unchanged"), "{reason}");
     }
 
     #[tokio::test]
