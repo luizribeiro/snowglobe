@@ -27,7 +27,7 @@ use crate::host::HostMetadata;
 use crate::nix::{ActivationMode, Flake, StorePath, SystemType};
 use crate::observer::DeployObserver;
 use crate::reboot::RebootPolicy;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 fn create_deploy_config(strategy: DeployStrategy, concurrency: usize) -> DeployConfiguration {
     DeployConfiguration {
@@ -58,18 +58,6 @@ fn make_host_metadata(
         ignored_failed_units: Vec::new(),
         hooks: Vec::new(),
     }
-}
-
-/// Helper to create a HookExecutor from a list of hosts
-fn make_hook_executor(
-    hook_backend: Arc<dyn crate::backends::hook::HookBackend>,
-    hosts: &[HostMetadata],
-) -> crate::deploy::hooks::HookExecutor {
-    let mut hooks_by_host = std::collections::HashMap::new();
-    for host in hosts {
-        hooks_by_host.insert(host.name.clone(), host.hooks.clone());
-    }
-    crate::deploy::hooks::HookExecutor::new(hook_backend, hooks_by_host)
 }
 
 #[derive(Default)]
@@ -165,9 +153,9 @@ struct DeployHarness {
     nix_backend: MockNixBackend,
     deployer: MockDeployBackend,
     reboot_backend: crate::backends::reboot::MockRebootBackend,
-    hook_backend: Arc<crate::backends::hook::MockHookBackend>,
+    hook_backend: crate::backends::hook::MockHookBackend,
     /// Runs hooks for real instead of through `hook_backend`
-    real_hook_backend: Option<Arc<dyn crate::backends::hook::HookBackend>>,
+    real_hook_backend: Option<crate::backends::hook::SystemHookBackend>,
     config: DeployConfiguration,
 }
 
@@ -177,7 +165,7 @@ impl DeployHarness {
             nix_backend: MockNixBackend::new(),
             deployer: MockDeployBackend::new(),
             reboot_backend: crate::backends::reboot::MockRebootBackend::new(),
-            hook_backend: Arc::new(crate::backends::hook::MockHookBackend::new()),
+            hook_backend: crate::backends::hook::MockHookBackend::new(),
             real_hook_backend: None,
             config: DeployConfiguration {
                 output_mode: crate::process::OutputMode::Capture,
@@ -201,20 +189,19 @@ impl DeployHarness {
     async fn run_deploy(&self, hosts: Vec<HostMetadata>) -> (Result<DeployResults>, TestObserver) {
         let flake = Flake::test_context();
         let observer = TestObserver::default();
-        let hook_backend = self
-            .real_hook_backend
-            .clone()
-            .unwrap_or_else(|| self.hook_backend.clone());
-        let hook_executor = make_hook_executor(hook_backend, &hosts);
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &self.nix_backend,
-            &self.deployer,
-            &self.reboot_backend,
-            &self.config,
-            &observer,
-            Some(&hook_executor),
-        );
+        let hook_backend: &dyn crate::backends::hook::HookBackend = match &self.real_hook_backend {
+            Some(system) => system,
+            None => &self.hook_backend,
+        };
+        let deploy_ctx = DeployContext {
+            flake: &flake,
+            nix_backend: &self.nix_backend,
+            deploy_backend: &self.deployer,
+            reboot_backend: &self.reboot_backend,
+            hook_backend: Some(hook_backend),
+            config: &self.config,
+            observer: &observer,
+        };
 
         let results = deploy(&deploy_ctx, hosts).await;
         (results, observer)

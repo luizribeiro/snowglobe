@@ -2,7 +2,10 @@ use super::{parse_hostnames, NixBackend};
 use async_trait::async_trait;
 
 use crate::error::Result;
-use crate::hooks::{HookConfig, HookLocation, HookStage};
+use crate::hooks::{
+    default_hook_priority, default_hook_timeout, default_retry_delay, HookConfig, HookLocation,
+    HookStage,
+};
 use crate::host::HostMetadata;
 use crate::nix::{Flake, NixCommand, StorePath, SystemType};
 use crate::process::OutputMode;
@@ -306,18 +309,6 @@ fn parse_hooks(json: &[u8]) -> Result<Vec<HookConfig>> {
         retries: u32,
         #[serde(default = "default_retry_delay", rename = "retryDelay")]
         retry_delay: u64,
-    }
-
-    fn default_hook_timeout() -> u64 {
-        300
-    }
-
-    fn default_hook_priority() -> i32 {
-        100
-    }
-
-    fn default_retry_delay() -> u64 {
-        5
     }
 
     type HooksByStage = std::collections::HashMap<

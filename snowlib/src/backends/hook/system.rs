@@ -202,183 +202,38 @@ mod tests {
         assert!(result.duration.as_secs() < 5);
     }
 
-    /// Prevents command injection via shell metacharacters in environment variables.
     #[tokio::test]
-    async fn test_execute_local_escapes_env_vars_with_shell_metacharacters() {
+    async fn local_and_remote_shells_receive_environment_values_literally() {
         let backend = SystemHookBackend::new(None, OutputMode::Capture);
         let hook = HookConfig::test_fixture(
-            "test-hook",
+            "check",
             HookStage::PreDeploy,
             HookLocation::Local,
-            "echo \"VAR=$MALICIOUS\"",
+            r#"printf '%s' "$VALUE""#,
         );
-        let mut env = HashMap::new();
-        env.insert(
-            "MALICIOUS".to_string(),
-            "value'; rm -rf /tmp/test; echo 'pwned".to_string(),
-        );
+        for value in [
+            "value'; printf changed; echo 'pwned",
+            r#"value" && echo "injected"#,
+            "data | base64",
+            "`printf evaluated`",
+            "$(echo injected)",
+            "first line\nsecond line",
+            "",
+        ] {
+            let env = HashMap::from([("VALUE".into(), value.into())]);
+            let local = backend.execute_local(&hook, &env).await.unwrap();
+            assert!(local.success, "{}", local.stderr);
+            assert_eq!(local.stdout, value);
 
-        let result = backend.execute_local(&hook, &env).await.unwrap();
-        assert!(result.success);
-        assert!(result
-            .stdout
-            .contains("value'; rm -rf /tmp/test; echo 'pwned"));
-        assert!(!result.stdout.lines().any(|line| line.trim() == "pwned"));
-    }
-
-    /// Prevents command injection via quote escaping in environment variables.
-    #[tokio::test]
-    async fn test_execute_local_escapes_env_vars_with_quotes() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "echo \"VAR=$TEST\"",
-        );
-        let mut env = HashMap::new();
-        env.insert("TEST".to_string(), "value\" && echo \"injected".to_string());
-
-        let result = backend.execute_local(&hook, &env).await.unwrap();
-        assert!(result.success);
-        assert!(result.stdout.contains("value\" && echo \"injected"));
-    }
-
-    /// Prevents command injection via pipe operators in environment variables.
-    #[tokio::test]
-    async fn test_execute_local_escapes_env_vars_with_pipe() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "echo \"VAR=$PIPE_TEST\"",
-        );
-        let mut env = HashMap::new();
-        env.insert("PIPE_TEST".to_string(), "data | base64".to_string());
-
-        let result = backend.execute_local(&hook, &env).await.unwrap();
-        assert!(result.success);
-        assert!(result.stdout.contains("data | base64"));
-        assert!(!result.stdout.contains("ZGF0YQ=="));
-    }
-
-    /// Prevents command injection via backtick command substitution.
-    #[tokio::test]
-    async fn test_execute_local_escapes_env_vars_with_backticks() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "echo \"VAR=$BACKTICK\"",
-        );
-        let mut env = HashMap::new();
-        env.insert("BACKTICK".to_string(), "`whoami`".to_string());
-
-        let result = backend.execute_local(&hook, &env).await.unwrap();
-        assert!(result.success);
-        assert!(result.stdout.contains("`whoami`"));
-        let current_user = std::env::var("USER").unwrap_or_default();
-        if !current_user.is_empty() {
-            assert!(!result.stdout.trim().ends_with(&current_user));
+            // Run the exact remote shell command locally, with no SSH connection.
+            let command = build_remote_command(&hook.command, &env);
+            let remote = backend
+                .execute_command(&command, &HashMap::new(), 10)
+                .await
+                .unwrap();
+            assert!(remote.success, "{}", remote.stderr);
+            assert_eq!(remote.stdout, value);
         }
-    }
-
-    /// Prevents command injection via $() command substitution.
-    #[tokio::test]
-    async fn test_execute_local_escapes_env_vars_with_dollar_paren() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "echo \"VAR=$SUBSHELL\"",
-        );
-        let mut env = HashMap::new();
-        env.insert("SUBSHELL".to_string(), "$(echo injected)".to_string());
-
-        let result = backend.execute_local(&hook, &env).await.unwrap();
-        assert!(result.success);
-        assert!(result.stdout.contains("$(echo injected)"));
-    }
-
-    /// Prevents command injection via backticks in environment variables.
-    #[tokio::test]
-    async fn test_escaping_prevents_backtick_injection() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let mut env = HashMap::new();
-        env.insert("BACKTICK_TEST".to_string(), "`whoami`".to_string());
-
-        // Build the command as it would be for remote execution, then run locally
-        let command = build_remote_command("echo $BACKTICK_TEST", &env);
-        let result = backend
-            .execute_command(&command, &HashMap::new(), 10)
-            .await
-            .unwrap();
-
-        assert!(result.success);
-        // The backticks should be printed literally, not executed
-        assert!(result.stdout.contains("`whoami`"));
-    }
-
-    /// Prevents command injection via $() substitution in environment variables.
-    #[tokio::test]
-    async fn test_escaping_prevents_dollar_paren_injection() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let mut env = HashMap::new();
-        env.insert("SUBSHELL_TEST".to_string(), "$(echo injected)".to_string());
-
-        let command = build_remote_command("echo $SUBSHELL_TEST", &env);
-        let result = backend
-            .execute_command(&command, &HashMap::new(), 10)
-            .await
-            .unwrap();
-
-        assert!(result.success);
-        // The $() should be printed literally, not executed
-        assert!(result.stdout.contains("$(echo injected)"));
-    }
-
-    /// Prevents command injection via pipes in environment variables.
-    #[tokio::test]
-    async fn test_escaping_prevents_pipe_injection() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let mut env = HashMap::new();
-        env.insert("PIPE_TEST".to_string(), "data | base64".to_string());
-
-        let command = build_remote_command("echo $PIPE_TEST", &env);
-        let result = backend
-            .execute_command(&command, &HashMap::new(), 10)
-            .await
-            .unwrap();
-
-        assert!(result.success);
-        // The pipe should be printed literally, not executed
-        assert!(result.stdout.contains("data | base64"));
-        // If pipe was executed, we'd see base64 output
-        assert!(!result.stdout.contains("ZGF0YQ=="));
-    }
-
-    /// Prevents command injection via quote escaping in environment variables.
-    #[tokio::test]
-    async fn test_escaping_prevents_quote_injection() {
-        let backend = SystemHookBackend::new(None, OutputMode::Capture);
-        let mut env = HashMap::new();
-        env.insert(
-            "QUOTE_TEST".to_string(),
-            "value\" && echo \"injected".to_string(),
-        );
-
-        let command = build_remote_command("echo $QUOTE_TEST", &env);
-        let result = backend
-            .execute_command(&command, &HashMap::new(), 10)
-            .await
-            .unwrap();
-
-        assert!(result.success);
-        // The quotes should be printed literally, not break out of the string
-        assert!(result.stdout.contains("value\" && echo \"injected"));
     }
 
     #[tokio::test]

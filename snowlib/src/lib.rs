@@ -34,7 +34,7 @@ pub use backends::reboot::{
 };
 pub use deploy::{
     deploy, phases, DeployConfiguration, DeployContext, DeployResults, DeployStrategy,
-    HookExecutor, HostDeploymentResult, PhaseResult, PipelineStep, SkippedPhase,
+    HostDeploymentResult, PhaseResult, PipelineStep, SkippedPhase,
 };
 pub use error::Result;
 pub use hooks::{HookConfig, HookLocation, HookStage};

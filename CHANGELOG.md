@@ -17,6 +17,9 @@ options.
 - In `snowlib`, Nix host listings return names as `String` values. The
   `Host` wrapper and the unused `DeployPlan` and `BlockedHost` types have
   been removed. Mocks are available to consumers through `test-utils`.
+- Construct `DeployContext` with named fields. It borrows the hook backend
+  directly and reads hooks from each host’s metadata. This removes the
+  separate `HookExecutor` and the duplicate map of hooks.
 
 ## [0.1.0] - YYYY-MM-DD
 

@@ -16,39 +16,6 @@ use super::planning::plan_host;
 use super::results::{HostDeploymentResult, PipelineStep};
 use super::serial::{PhaseScheduler, Section};
 
-/// Execute hooks for a specific stage
-async fn execute_hooks(
-    deploy_ctx: &DeployContext<'_>,
-    hostname: &str,
-    stage: HookStage,
-    target: Option<&DeployTarget>,
-    phase: Option<&str>,
-    store_path: Option<&StorePath>,
-) -> Result<()> {
-    // A dry run changes nothing, so it must not drain nodes or send alerts
-    if deploy_ctx.config.strategy == DeployStrategy::DryRun {
-        return Ok(());
-    }
-    if let Some(executor) = deploy_ctx.hook_executor {
-        let mut env = HashMap::new();
-        env.insert("SNOW_HOSTNAME".to_string(), hostname.to_string());
-        if let Some(phase) = phase {
-            env.insert("SNOW_PHASE".to_string(), phase.to_string());
-        }
-        if let Some(store_path) = store_path {
-            env.insert(
-                "SNOW_STORE_PATH".to_string(),
-                store_path.as_str().to_string(),
-            );
-        }
-
-        executor
-            .execute_hooks_for_stage(hostname, stage, target, &env, Some(deploy_ctx.observer))
-            .await?;
-    }
-    Ok(())
-}
-
 /// What a failed host's on-failure hooks are told about it
 #[derive(Clone, Copy, Default)]
 struct FailureContext<'a> {
@@ -151,13 +118,30 @@ impl HostRun<'_, '_> {
     }
 
     async fn run_hooks(&self, stage: HookStage, context: FailureContext<'_>) -> Result<()> {
-        execute_hooks(
-            self.deploy_ctx,
+        let Some(backend) = self.deploy_ctx.hook_backend else {
+            return Ok(());
+        };
+        // A dry run must not drain nodes or send alerts.
+        if self.deploy_ctx.config.strategy == DeployStrategy::DryRun
+            || self.metadata.hooks.is_empty()
+        {
+            return Ok(());
+        }
+        let mut env = HashMap::from([("SNOW_HOSTNAME".to_owned(), self.hostname().to_owned())]);
+        if let Some(phase) = &self.metadata.phase {
+            env.insert("SNOW_PHASE".to_owned(), phase.clone());
+        }
+        if let Some(path) = context.store_path {
+            env.insert("SNOW_STORE_PATH".to_owned(), path.as_str().to_owned());
+        }
+        super::hooks::execute_hooks_for_stage(
+            backend,
             self.hostname(),
+            &self.metadata.hooks,
             stage,
             context.target,
-            self.metadata.phase.as_deref(),
-            context.store_path,
+            &env,
+            self.deploy_ctx.observer,
         )
         .await
     }

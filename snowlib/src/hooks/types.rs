@@ -125,15 +125,15 @@ pub struct HookConfig {
     pub retry_delay: u64,
 }
 
-fn default_hook_timeout() -> u64 {
+pub(crate) fn default_hook_timeout() -> u64 {
     300 // 5 minutes
 }
 
-fn default_hook_priority() -> i32 {
+pub(crate) fn default_hook_priority() -> i32 {
     100
 }
 
-fn default_retry_delay() -> u64 {
+pub(crate) fn default_retry_delay() -> u64 {
     5
 }
 
@@ -236,34 +236,28 @@ mod tests {
     }
 
     #[test]
-    fn test_hook_config_construction() {
-        let mut hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "kubectl drain node1",
-        );
-        hook.timeout = 600;
-        hook.continue_on_failure = true;
-        assert_eq!(hook.stage, HookStage::PreDeploy);
-        assert_eq!(hook.location, HookLocation::Local);
-        assert_eq!(hook.command, "kubectl drain node1");
-        assert_eq!(hook.timeout, 600);
-        assert!(hook.continue_on_failure);
-    }
-
-    #[test]
-    fn test_hook_config_with_defaults() {
-        let hook = HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PostDeploy,
-            HookLocation::Remote,
-            "systemctl status",
-        );
+    fn hook_config_deserializes_defaults_and_explicit_overrides() {
+        let mut config = serde_json::json!({
+            "name": "check",
+            "stage": "post-deploy",
+            "location": "remote",
+            "command": "systemctl status",
+        });
+        let hook: HookConfig = serde_json::from_value(config.clone()).unwrap();
         assert_eq!(hook.stage, HookStage::PostDeploy);
         assert_eq!(hook.location, HookLocation::Remote);
         assert_eq!(hook.command, "systemctl status");
         assert_eq!(hook.timeout, 300);
         assert!(!hook.continue_on_failure);
+        assert_eq!(hook.priority, 100);
+        assert_eq!(hook.retries, 0);
+        assert_eq!(hook.retry_delay, 5);
+        assert!(hook.environment.is_empty() && hook.environment_files.is_empty());
+
+        config["timeout"] = 600.into();
+        config["continueOnFailure"] = true.into();
+        let hook: HookConfig = serde_json::from_value(config).unwrap();
+        assert_eq!(hook.timeout, 600);
+        assert!(hook.continue_on_failure);
     }
 }

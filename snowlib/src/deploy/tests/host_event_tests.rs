@@ -104,10 +104,8 @@ async fn test_blocked_host_reports_why_it_was_blocked() {
 #[tokio::test]
 async fn test_hook_failures_are_not_reported_as_failed_steps() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(
-        crate::backends::hook::MockHookBackend::new()
-            .with_local_failures(vec!["kubectl drain ${SNOW_HOSTNAME}".to_string()]),
-    );
+    harness.hook_backend = crate::backends::hook::MockHookBackend::new()
+        .with_local_failures(vec!["kubectl drain ${SNOW_HOSTNAME}".to_string()]);
 
     let run = harness.run(vec![kubernetes_node("vineyard")]).await;
 
@@ -125,11 +123,9 @@ async fn test_hook_failures_are_not_reported_as_failed_steps() {
 #[tokio::test]
 async fn test_failed_post_reboot_hook_leaves_the_reboot_finished() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(
-        crate::backends::hook::MockHookBackend::new().with_local_failures(vec![
-            "kubectl wait --for=condition=Ready node/${SNOW_HOSTNAME}".to_string(),
-        ]),
-    );
+    harness.hook_backend = crate::backends::hook::MockHookBackend::new().with_local_failures(vec![
+        "kubectl wait --for=condition=Ready node/${SNOW_HOSTNAME}".to_string(),
+    ]);
     let mut host = kubernetes_node("limestone");
     host.reboot_policy = RebootPolicy::Always;
 
@@ -197,10 +193,8 @@ async fn test_redeploy_skips_the_check_step() {
 #[tokio::test]
 async fn test_failed_post_deploy_hook_is_not_a_failed_step() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(
-        crate::backends::hook::MockHookBackend::new()
-            .with_local_failures(vec!["kubectl uncordon ${SNOW_HOSTNAME}".to_string()]),
-    );
+    harness.hook_backend = crate::backends::hook::MockHookBackend::new()
+        .with_local_failures(vec!["kubectl uncordon ${SNOW_HOSTNAME}".to_string()]);
 
     let run = harness.run(vec![kubernetes_node("raven")]).await;
 
@@ -223,10 +217,8 @@ async fn test_done_carries_each_hosts_final_result() {
         )]));
     harness.reboot_backend =
         MockRebootBackend::new().with_reboot_failures(vec!["bravo.example.com".to_string()]);
-    harness.hook_backend = Arc::new(
-        crate::backends::hook::MockHookBackend::new()
-            .with_remote_failures(vec!["vineyard.example.com".to_string()]),
-    );
+    harness.hook_backend = crate::backends::hook::MockHookBackend::new()
+        .with_remote_failures(vec!["vineyard.example.com".to_string()]);
     let mut bravo = kubernetes_node("bravo");
     bravo.reboot_policy = RebootPolicy::Always;
     let mut vineyard = kubernetes_node("vineyard");

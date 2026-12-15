@@ -179,7 +179,7 @@ async fn test_deploy_pre_deploy_hook_failure_aborts_deployment() {
 
     let run = DeployHarness {
         config,
-        hook_backend: Arc::new(hook_backend),
+        hook_backend,
         ..DeployHarness::new()
     }
     .run(hosts)
@@ -220,7 +220,7 @@ async fn test_deploy_hook_failure_with_continue_on_failure() {
 
     let run = DeployHarness {
         config,
-        hook_backend: Arc::new(hook_backend),
+        hook_backend,
         ..DeployHarness::new()
     }
     .run(hosts)
@@ -382,7 +382,7 @@ async fn test_deploy_hook_failure_in_one_host_doesnt_affect_others() {
 
     let run = DeployHarness {
         config,
-        hook_backend: Arc::new(hook_backend),
+        hook_backend,
         ..DeployHarness::new()
     }
     .run(hosts)
@@ -524,7 +524,7 @@ async fn test_pipeline_environment_variables_propagated_correctly() {
 
     let run = DeployHarness {
         config,
-        real_hook_backend: Some(Arc::new(real_hook_backend)),
+        real_hook_backend: Some(real_hook_backend),
         ..DeployHarness::new()
     }
     .run(hosts)
@@ -837,7 +837,7 @@ async fn test_hook_observer_callbacks_on_failure() {
 
     let run = DeployHarness {
         config,
-        hook_backend: Arc::new(hook_backend),
+        hook_backend,
         ..DeployHarness::new()
     }
     .run(hosts)

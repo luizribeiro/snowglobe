@@ -27,7 +27,6 @@ mod serial;
 // Re-export public types
 pub use config::{DeployConfiguration, DeployStrategy};
 pub use context::DeployContext;
-pub use hooks::HookExecutor;
 pub(crate) use phase::check_phase;
 pub use phase::{is_name_char, ALL_HOSTS, NEVER, UNPHASED};
 pub use results::{DeployResults, HostDeploymentResult, PhaseResult, PipelineStep, SkippedPhase};
@@ -94,7 +93,15 @@ fn skip_remaining_phases(
 /// let reboot_backend = SystemRebootBackend::default();
 /// let config = DeployConfiguration::default();
 /// let observer = NoopObserver;
-/// let deploy_ctx = DeployContext::new(&flake, &nix_backend, &deploy_backend, &reboot_backend, &config, &observer, None);
+/// let deploy_ctx = DeployContext {
+///     flake: &flake,
+///     nix_backend: &nix_backend,
+///     deploy_backend: &deploy_backend,
+///     reboot_backend: &reboot_backend,
+///     hook_backend: None,
+///     config: &config,
+///     observer: &observer,
+/// };
 ///
 /// let results = deploy(&deploy_ctx, hosts).await?;
 /// # Ok(())

@@ -83,7 +83,7 @@ fn assert_skipped_after(run: &HarnessRun, hostname: &str, failed: &str) {
 #[tokio::test(start_paused = true)]
 async fn test_same_group_deploys_never_overlap() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(hooks_taking(Duration::from_millis(30)));
+    harness.hook_backend = hooks_taking(Duration::from_millis(30));
 
     let run = harness
         .run(vec![
@@ -113,7 +113,7 @@ async fn test_same_group_deploys_never_overlap() {
 #[tokio::test(start_paused = true)]
 async fn test_different_groups_and_ungrouped_hosts_overlap() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(hooks_taking(Duration::from_millis(30)));
+    harness.hook_backend = hooks_taking(Duration::from_millis(30));
 
     let run = harness
         .run(vec![
@@ -141,7 +141,7 @@ async fn test_different_groups_and_ungrouped_hosts_overlap() {
 #[tokio::test(start_paused = true)]
 async fn test_unchanged_host_never_takes_the_group_slot() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(hooks_taking(Duration::from_millis(30)));
+    harness.hook_backend = hooks_taking(Duration::from_millis(30));
     harness.deployer = MockDeployBackend::new().with_host_systems(HashMap::from([(
         "nightfall.example.com".to_string(),
         HostSystems::both(mock_built_system("nightfall")),
@@ -166,10 +166,8 @@ async fn test_unchanged_host_never_takes_the_group_slot() {
 #[tokio::test(start_paused = true)]
 async fn test_failed_deploy_skips_the_rest_of_its_group_only() {
     let mut harness = DeployHarness::new();
-    harness.hook_backend = Arc::new(
-        hooks_taking(Duration::from_millis(30))
-            .with_local_failures(vec!["--simulate-failure".to_string()]),
-    );
+    harness.hook_backend = hooks_taking(Duration::from_millis(30))
+        .with_local_failures(vec!["--simulate-failure".to_string()]);
     harness.nix_backend = builds_delayed(&["pufferfish", "seahorse"], Duration::from_millis(20));
 
     let run = harness
@@ -198,7 +196,7 @@ async fn test_failure_before_deploy_halts_group_before_on_failure_hooks_finish()
     let mut harness = DeployHarness::new();
     // on-failure hooks of the failed build outlast the other members' builds,
     // so they would start deploying if the halt waited for those hooks
-    harness.hook_backend = Arc::new(hooks_taking(Duration::from_millis(80)));
+    harness.hook_backend = hooks_taking(Duration::from_millis(80));
     harness.nix_backend = builds_delayed(&["pufferfish", "seahorse"], Duration::from_millis(20))
         .with_build_failures(vec!["pomegranates".to_string()]);
 
@@ -224,10 +222,10 @@ async fn test_waiting_for_the_group_does_not_consume_hook_timeouts() {
     use crate::hooks::{HookConfig, HookLocation};
 
     let mut harness = DeployHarness::new();
-    harness.real_hook_backend = Some(Arc::new(SystemHookBackend::new(
+    harness.real_hook_backend = Some(SystemHookBackend::new(
         None,
         crate::process::OutputMode::Capture,
-    )));
+    ));
     let host = |name: &str, drain: &str, timeout: u64| {
         let mut hook = HookConfig::test_fixture(
             "drain-node",

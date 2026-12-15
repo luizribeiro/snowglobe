@@ -484,10 +484,7 @@ mod tests {
             Box::new(left.clone()),
             Box::new(probe.clone()),
         ]);
-        let hook_executor = snowlib::HookExecutor::new(
-            Arc::new(snowlib::MockHookBackend::new()),
-            [("web1".to_string(), host.hooks.clone())].into(),
-        );
+        let hook_backend = snowlib::MockHookBackend::new();
         let config = snowlib::DeployConfiguration {
             strategy: snowlib::DeployStrategy::Switch,
             output_mode: snowlib::OutputMode::Capture,
@@ -495,15 +492,15 @@ mod tests {
         };
         let deploy_backend = snowlib::MockDeployBackend::new();
         let reboot_backend = snowlib::MockRebootBackend::new();
-        let deploy_ctx = snowlib::DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deploy_backend,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
+        let deploy_ctx = snowlib::DeployContext {
+            flake: &flake,
+            nix_backend: &nix_backend,
+            deploy_backend: &deploy_backend,
+            reboot_backend: &reboot_backend,
+            hook_backend: Some(&hook_backend),
+            config: &config,
+            observer: &observer,
+        };
 
         let results = snowlib::deploy(&deploy_ctx, vec![host]).await.unwrap();
 

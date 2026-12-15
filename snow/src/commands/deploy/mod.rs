@@ -223,22 +223,16 @@ impl DeployArgs {
             redeploy: self.redeploy,
         };
 
-        let hook_backend = std::sync::Arc::new(snowlib::SystemHookBackend::new(None, output_mode));
-        let hooks_by_host = hosts
-            .iter()
-            .map(|h| (h.name.clone(), h.hooks.clone()))
-            .collect();
-        let hook_executor = snowlib::HookExecutor::new(hook_backend, hooks_by_host);
-
-        let deploy_ctx = snowlib::DeployContext::new(
+        let hook_backend = snowlib::SystemHookBackend::new(None, output_mode);
+        let deploy_ctx = snowlib::DeployContext {
             flake,
-            &nix_backend,
-            &deploy_backend,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
+            nix_backend: &nix_backend,
+            deploy_backend: &deploy_backend,
+            reboot_backend: &reboot_backend,
+            hook_backend: Some(&hook_backend),
+            config: &config,
+            observer: &observer,
+        };
 
         let results = snowlib::deploy(&deploy_ctx, hosts).await?;
 
