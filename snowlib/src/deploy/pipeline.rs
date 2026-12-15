@@ -320,7 +320,7 @@ pub(super) async fn execute_host_pipeline(
     deploy_ctx: &DeployContext<'_>,
     host_metadata: &HostMetadata,
     scheduler: &PhaseScheduler,
-) -> Result<HostDeploymentResult> {
+) -> HostDeploymentResult {
     let host = HostRun {
         deploy_ctx,
         scheduler,
@@ -332,7 +332,7 @@ pub(super) async fn execute_host_pipeline(
         ..host.run().await.unwrap_or_else(|stopped| stopped)
     };
     host.report(HostEvent::Done(result.clone()));
-    Ok(result)
+    result
 }
 
 /// Whether the host already runs and would boot `store_path`

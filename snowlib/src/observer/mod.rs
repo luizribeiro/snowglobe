@@ -66,9 +66,8 @@ pub trait DeployObserver: Send + Sync {
     /// Called once per phase, before any of its hosts starts
     fn on_phase_start(&self, _phase: &str, _hosts: &[String]) {}
 
-    /// Called once per phase, after all of its hosts are done, with how they
-    /// did; `None` when the phase stopped on an error before it could finish
-    fn on_phase_complete(&self, _phase: &str, _result: Option<&PhaseResult>) {}
+    /// Called once after every host in the phase has a final result.
+    fn on_phase_complete(&self, _result: &PhaseResult) {}
 
     /// Called before running a host's hooks for a stage
     fn on_hooks_start(&self, _hostname: &str, _stage: HookStage) {}
@@ -134,9 +133,9 @@ impl DeployObserver for CompositeObserver {
         }
     }
 
-    fn on_phase_complete(&self, phase: &str, result: Option<&PhaseResult>) {
+    fn on_phase_complete(&self, result: &PhaseResult) {
         for observer in &self.observers {
-            observer.on_phase_complete(phase, result);
+            observer.on_phase_complete(result);
         }
     }
 
@@ -194,11 +193,12 @@ mod tests {
             self.log(format!("phase_start:{}:{}", phase, hosts.len()));
         }
 
-        fn on_phase_complete(&self, phase: &str, result: Option<&PhaseResult>) {
-            let hosts = result.map_or("stopped".to_string(), |result| {
-                result.hosts.len().to_string()
-            });
-            self.log(format!("phase_complete:{phase}:{hosts}"));
+        fn on_phase_complete(&self, result: &PhaseResult) {
+            self.log(format!(
+                "phase_complete:{}:{}",
+                result.phase,
+                result.hosts.len()
+            ));
         }
 
         fn on_hooks_start(&self, hostname: &str, stage: HookStage) {
@@ -238,7 +238,11 @@ mod tests {
         let observer = NoopObserver;
         observer.on_phase_start("p1", &[]);
         observer.on_host_event("cactus", &HostEvent::Started(PipelineStep::Build));
-        observer.on_phase_complete("p1", None);
+        observer.on_phase_complete(&PhaseResult {
+            phase: "p1".to_owned(),
+            hosts: Vec::new(),
+            duration: std::time::Duration::ZERO,
+        });
     }
 
     #[test]
@@ -260,14 +264,11 @@ mod tests {
         composite.on_hook_start("limestone", HookStage::OnFailure, "recover-uncordon");
         composite.on_hook_complete("limestone", HookStage::OnFailure, "recover-uncordon", true);
         composite.on_hooks_complete("limestone", HookStage::OnFailure, true);
-        composite.on_phase_complete(
-            "p3",
-            Some(&PhaseResult {
-                phase: "p3".to_string(),
-                hosts: vec![HostDeploymentResult::unchanged("limestone")],
-                duration: std::time::Duration::from_secs(42),
-            }),
-        );
+        composite.on_phase_complete(&PhaseResult {
+            phase: "p3".to_string(),
+            hosts: vec![HostDeploymentResult::unchanged("limestone")],
+            duration: std::time::Duration::from_secs(42),
+        });
 
         let expected = vec![
             "phase_start:p3:1".to_string(),

@@ -63,24 +63,22 @@ impl DeployObserver for CliObserver {
         *self.spans.lock() = spans;
     }
 
-    fn on_phase_complete(&self, _phase: &str, result: Option<&PhaseResult>) {
+    fn on_phase_complete(&self, result: &PhaseResult) {
         // Closing the spans removes the phase's lines, so the report takes their place
         self.spans.lock().clear();
         *self.board.lock() = None;
-        if let Some(result) = result {
-            // Without suspending, indicatif's next redraw would draw over the report
-            tracing_indicatif::suspend_tracing_indicatif(|| {
-                println!(
-                    "{}\n",
-                    super::summary::phase_report(
-                        result,
-                        self.among_other_phases,
-                        report_width(),
-                        self.log_file.as_deref()
-                    )
-                );
-            });
-        }
+        // Without suspending, indicatif's next redraw would draw over the report
+        tracing_indicatif::suspend_tracing_indicatif(|| {
+            println!(
+                "{}\n",
+                super::summary::phase_report(
+                    result,
+                    self.among_other_phases,
+                    report_width(),
+                    self.log_file.as_deref()
+                )
+            );
+        });
     }
 
     fn on_host_event(&self, hostname: &str, event: &HostEvent) {
@@ -182,18 +180,9 @@ mod tests {
             duration: std::time::Duration::from_secs(5),
         };
 
-        observer.on_phase_complete("p3", Some(&result));
-
+        observer.on_phase_complete(&result);
         assert!(observer.spans.lock().is_empty());
         assert!(observer.board.lock().is_none());
-    }
-
-    #[test]
-    fn test_phase_complete_clears_the_board_and_spans() {
-        let observer = CliObserver::new(None, false);
-        observer.on_phase_start("p3", &hosts());
-
-        observer.on_phase_complete("p3", None);
         observer.on_host_event("raven", &HostEvent::Started(PipelineStep::Copy));
 
         assert!(observer.spans.lock().is_empty());

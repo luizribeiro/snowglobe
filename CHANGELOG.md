@@ -20,6 +20,8 @@ options.
 - Construct `DeployContext` with named fields. It borrows the hook backend
   directly and reads hooks from each host’s metadata. This removes the
   separate `HookExecutor` and the duplicate map of hooks.
+- `DeployObserver::on_phase_complete` now takes a single `&PhaseResult`.
+  It includes the phase name and every host’s outcome.
 
 ## [0.1.0] - YYYY-MM-DD
 

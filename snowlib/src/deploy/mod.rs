@@ -1,18 +1,5 @@
-//! Deployment orchestration
-//!
-//! This module provides the main `deploy()` function for deploying NixOS configurations
-//! to remote hosts. The deployment uses a parallel-per-host execution model where
-//! each host runs through all steps independently:
-//!
-//! 1. **Build**: Builds NixOS configuration for the host
-//! 2. **Copy**: Copies closure to remote host
-//! 3. **Planning**: Creates deployment plan with reboot detection
-//! 4. **Activate**: Activates configuration on remote host
-//! 5. **Reboot**: Reboots host if required
-//!
-//! The parallel execution is orchestrated by `execute_phase()` which uses tokio to
-//! run `execute_host_pipeline()` concurrently for each host. Each host reports
-//! its steps to the observer as host events.
+//! Phases run in sequence. Within a phase each host advances independently.
+//! A blocking failure skips later phases while peers finish their work.
 
 mod config;
 mod context;
@@ -42,7 +29,7 @@ use std::collections::HashMap;
 fn skip_remaining_phases(
     phases: &[String],
     current_idx: usize,
-    by_phase: &HashMap<String, Vec<HostMetadata>>,
+    by_phase: &HashMap<String, Vec<&HostMetadata>>,
 ) -> Vec<SkippedPhase> {
     phases[current_idx + 1..]
         .iter()
@@ -61,24 +48,8 @@ fn skip_remaining_phases(
         .collect()
 }
 
-/// Main deployment orchestration function - handles the complete workflow
-///
-/// This is the primary entry point for deploying configurations. It orchestrates
-/// the entire deployment process by phase:
-///
-/// For each phase (sequential):
-/// 1. **Build** - Build NixOS configurations for all hosts in the phase
-/// 2. **Copy** - Copy closures to remote hosts
-/// 3. **Plan** - Create deployment plans with reboot detection
-/// 4. **Activate** - Activate configurations (parallel within phase)
-/// 5. **Reboot** - Reboot hosts that need it
-///
-/// If any step fails in a phase, deployment stops immediately.
-///
-/// # Arguments
-///
-/// - `deploy_ctx`: Deploy context containing flake, backends, configuration, and observer
-/// - `hosts`: List of hosts to deploy
+/// Run preflight, then deploy each phase until one has a blocking failure.
+/// Host failures are recorded in the results, including skipped serial-group members.
 ///
 /// # Example
 ///
@@ -115,7 +86,7 @@ pub async fn deploy(
     preflight::check_local_hooks(deploy_ctx, &hosts)?;
     preflight::check_ssh_agent(deploy_ctx).await?;
 
-    let by_phase = group_by_phase(hosts, deploy_ctx.config.ignore_phases);
+    let by_phase = group_by_phase(&hosts, deploy_ctx.config.ignore_phases);
     let phases = sorted_phases(&by_phase);
 
     let mut executed_phases = Vec::new();
@@ -128,22 +99,11 @@ pub async fn deploy(
 
         deploy_ctx.observer.on_phase_start(phase, &hostnames);
 
-        // Execute phase and notify observer (even on failure)
         let phase_result = execute_phase(deploy_ctx, phase, phase_hosts).await;
-        let phase_passed = phase_result
-            .as_ref()
-            .is_ok_and(|pr| !pr.has_blocking_failure());
-        deploy_ctx
-            .observer
-            .on_phase_complete(phase, phase_result.as_ref().ok());
-
-        // Propagate infrastructure errors immediately
-        let phase_result = phase_result?;
-
-        // Always record this phase result
+        deploy_ctx.observer.on_phase_complete(&phase_result);
+        let phase_passed = !phase_result.has_blocking_failure();
         executed_phases.push(phase_result);
 
-        // If phase had failures, skip remaining phases and stop deployment
         if !phase_passed {
             skipped_phases = skip_remaining_phases(&phases, idx, &by_phase);
             break;
@@ -156,63 +116,32 @@ pub async fn deploy(
     })
 }
 
-/// Execute all deployment steps for a single phase
-///
-/// Uses parallel-per-host execution where each host independently runs through
-/// all steps (build -> copy -> activate -> reboot). This allows hosts to progress
-/// at different rates - one host can be activating while another is still building.
 async fn execute_phase(
     deploy_ctx: &DeployContext<'_>,
     phase: &str,
-    phase_hosts: &[HostMetadata],
-) -> Result<PhaseResult> {
+    phase_hosts: &[&HostMetadata],
+) -> PhaseResult {
     let started = std::time::Instant::now();
-    // Sort hosts lexicographically for consistent rendering order
     let mut sorted_hosts = phase_hosts.to_vec();
     sorted_hosts.sort_by(|a, b| a.name.cmp(&b.name));
-
     let scheduler = PhaseScheduler::new(deploy_ctx.config.concurrency, &sorted_hosts);
-    let scheduler = &scheduler;
+    let hosts = sorted_hosts
+        .into_iter()
+        .map(|host| execute_host_pipeline(deploy_ctx, host, &scheduler))
+        .collect::<FuturesUnordered<_>>()
+        .collect()
+        .await;
 
-    let mut futures = FuturesUnordered::new();
-
-    for host_metadata in sorted_hosts {
-        futures.push(async move {
-            let result = execute_host_pipeline(deploy_ctx, &host_metadata, scheduler).await;
-            // Backstop for errors that bypass the pipeline's failure handling
-            if !result.as_ref().is_ok_and(|r| r.success) {
-                scheduler.halt_group_of(&host_metadata);
-            }
-            result
-        });
-    }
-
-    // Collect results - note that pipeline now returns Ok(HostDeploymentResult) even on failure
-    let mut host_results = Vec::new();
-
-    while let Some(result) = futures.next().await {
-        match result {
-            Ok(host_result) => {
-                host_results.push(host_result);
-            }
-            Err(e) => {
-                // This should be rare now - pipeline converts most errors to HostDeploymentResult
-                // But we still need to handle catastrophic errors (e.g., observer errors)
-                return Err(e);
-            }
-        }
-    }
-
-    Ok(PhaseResult {
+    PhaseResult {
         phase: phase.to_string(),
-        hosts: host_results,
+        hosts,
         duration: started.elapsed(),
-    })
+    }
 }
 
 /// The phases a deployment of `hosts` runs, in order, each with its hosts' names
 pub fn phases(hosts: &[HostMetadata], ignore_phases: bool) -> Vec<(String, Vec<String>)> {
-    let by_phase = group_by_phase(hosts.to_vec(), ignore_phases);
+    let by_phase = group_by_phase(hosts, ignore_phases);
     sorted_phases(&by_phase)
         .into_iter()
         .map(|phase| {
@@ -224,10 +153,10 @@ pub fn phases(hosts: &[HostMetadata], ignore_phases: bool) -> Vec<(String, Vec<S
 }
 
 fn group_by_phase(
-    hosts: Vec<HostMetadata>,
+    hosts: &[HostMetadata],
     ignore_phases: bool,
-) -> HashMap<String, Vec<HostMetadata>> {
-    let mut by_phase: HashMap<String, Vec<HostMetadata>> = HashMap::new();
+) -> HashMap<String, Vec<&HostMetadata>> {
+    let mut by_phase: HashMap<String, Vec<&HostMetadata>> = HashMap::new();
 
     for host in hosts {
         let phase = if ignore_phases {
@@ -241,7 +170,7 @@ fn group_by_phase(
     by_phase
 }
 
-fn sorted_phases(by_phase: &HashMap<String, Vec<HostMetadata>>) -> Vec<String> {
+fn sorted_phases(by_phase: &HashMap<String, Vec<&HostMetadata>>) -> Vec<String> {
     let mut phases: Vec<String> = by_phase.keys().cloned().collect();
     phases.sort_by(|a, b| phase::run_order(a, b));
     phases

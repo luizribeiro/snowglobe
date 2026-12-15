@@ -57,16 +57,14 @@ fn done_line(result: &HostDeploymentResult) -> Option<String> {
     }
 }
 
-fn phase_line(phase: &str, result: Option<&PhaseResult>) -> String {
-    match result {
-        Some(result) => format!(
-            "phase {phase} finished in {:.1?}: {} succeeded, {} failed",
-            result.duration,
-            result.success_count(),
-            result.failure_count()
-        ),
-        None => format!("phase {phase} stopped on an error"),
-    }
+fn phase_line(result: &PhaseResult) -> String {
+    format!(
+        "phase {} finished in {:.1?}: {} succeeded, {} failed",
+        result.phase,
+        result.duration,
+        result.success_count(),
+        result.failure_count()
+    )
 }
 
 impl DeployObserver for LogObserver {
@@ -76,8 +74,8 @@ impl DeployObserver for LogObserver {
         }
     }
 
-    fn on_phase_complete(&self, phase: &str, result: Option<&PhaseResult>) {
-        tracing::info!("{}", phase_line(phase, result));
+    fn on_phase_complete(&self, result: &PhaseResult) {
+        tracing::info!("{}", phase_line(result));
     }
 }
 
@@ -105,10 +103,9 @@ mod tests {
         };
 
         assert_eq!(
-            phase_line("p2", Some(&result)),
+            phase_line(&result),
             "phase p2 finished in 83.5s: 1 succeeded, 1 failed"
         );
-        assert_eq!(phase_line("p3", None), "phase p3 stopped on an error");
     }
 
     #[test]

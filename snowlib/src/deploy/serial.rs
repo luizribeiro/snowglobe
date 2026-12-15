@@ -69,12 +69,13 @@ impl SerialGroup {
 }
 
 impl PhaseScheduler {
-    pub fn new(concurrency: usize, hosts: &[HostMetadata]) -> Self {
-        let groups = hosts
-            .iter()
-            .filter_map(|host| host.serial_group.clone())
-            .map(|group| (group, Arc::default()))
-            .collect();
+    pub fn new(concurrency: usize, hosts: &[&HostMetadata]) -> Self {
+        let mut groups = HashMap::new();
+        for host in hosts {
+            if let Some(name) = &host.serial_group {
+                groups.entry(name.clone()).or_default();
+            }
+        }
         Self {
             permits: Arc::new(Semaphore::new(concurrency)),
             groups,
@@ -218,7 +219,7 @@ mod tests {
     async fn test_same_group_waits_for_the_holder() {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let pufferfish = host("pufferfish", Some("kubernetes"));
-        let scheduler = PhaseScheduler::new(3, &[pomegranates.clone(), pufferfish.clone()]);
+        let scheduler = PhaseScheduler::new(3, &[&pomegranates, &pufferfish]);
 
         let section = scheduler
             .enter_section(&pomegranates, no_wait)
@@ -245,8 +246,7 @@ mod tests {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let consul = host("alpha", Some("consul"));
         let hedgehog = host("hedgehog", None);
-        let scheduler =
-            PhaseScheduler::new(3, &[pomegranates.clone(), consul.clone(), hedgehog.clone()]);
+        let scheduler = PhaseScheduler::new(3, &[&pomegranates, &consul, &hedgehog]);
 
         let _held = scheduler
             .enter_section(&pomegranates, no_wait)
@@ -261,7 +261,7 @@ mod tests {
     async fn test_failed_section_halts_waiting_members() {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let pufferfish = host("pufferfish", Some("kubernetes"));
-        let scheduler = PhaseScheduler::new(3, &[pomegranates.clone(), pufferfish.clone()]);
+        let scheduler = PhaseScheduler::new(3, &[&pomegranates, &pufferfish]);
 
         let section = scheduler
             .enter_section(&pomegranates, no_wait)
@@ -288,7 +288,7 @@ mod tests {
             ..host("pomegranates", Some("kubernetes"))
         };
         let pufferfish = host("pufferfish", Some("kubernetes"));
-        let scheduler = PhaseScheduler::new(3, &[pomegranates.clone(), pufferfish.clone()]);
+        let scheduler = PhaseScheduler::new(3, &[&pomegranates, &pufferfish]);
 
         let section = scheduler
             .enter_section(&pomegranates, no_wait)
@@ -307,7 +307,7 @@ mod tests {
     async fn test_halted_group_refuses_members_immediately() {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let pufferfish = host("pufferfish", Some("kubernetes"));
-        let scheduler = PhaseScheduler::new(3, &[pomegranates.clone(), pufferfish.clone()]);
+        let scheduler = PhaseScheduler::new(3, &[&pomegranates, &pufferfish]);
 
         scheduler.halt_group_of(&pomegranates);
 
@@ -319,10 +319,7 @@ mod tests {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let pufferfish = host("pufferfish", Some("kubernetes"));
         let hedgehog = host("hedgehog", None);
-        let scheduler = PhaseScheduler::new(
-            2,
-            &[pomegranates.clone(), pufferfish.clone(), hedgehog.clone()],
-        );
+        let scheduler = PhaseScheduler::new(2, &[&pomegranates, &pufferfish, &hedgehog]);
 
         let _held = scheduler
             .enter_section(&pomegranates, no_wait)
@@ -339,7 +336,7 @@ mod tests {
     async fn test_halt_while_waiting_for_a_permit_is_honored() {
         let pomegranates = host("pomegranates", Some("kubernetes"));
         let pufferfish = host("pufferfish", Some("kubernetes"));
-        let scheduler = PhaseScheduler::new(1, &[pomegranates.clone(), pufferfish.clone()]);
+        let scheduler = PhaseScheduler::new(1, &[&pomegranates, &pufferfish]);
 
         let building = scheduler.permit().await;
         let entering = scheduler.enter_section(&pufferfish, no_wait);

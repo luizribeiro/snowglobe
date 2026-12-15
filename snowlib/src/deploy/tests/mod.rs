@@ -98,16 +98,14 @@ impl DeployObserver for TestObserver {
         self.record(format!("phase_start:{}:{}", phase, hosts.len()));
     }
 
-    fn on_phase_complete(&self, phase: &str, result: Option<&PhaseResult>) {
-        let outcome = match result {
-            Some(result) if result.all_succeeded() => "ok",
-            Some(_) => "failed",
-            None => "stopped",
+    fn on_phase_complete(&self, result: &PhaseResult) {
+        let outcome = if result.all_succeeded() {
+            "ok"
+        } else {
+            "failed"
         };
-        self.record(format!("phase_complete:{phase}:{outcome}"));
-        if let Some(result) = result {
-            self.completed.lock().unwrap().push(result.clone());
-        }
+        self.record(format!("phase_complete:{}:{outcome}", result.phase));
+        self.completed.lock().unwrap().push(result.clone());
     }
 
     fn on_hooks_start(&self, hostname: &str, stage: HookStage) {
