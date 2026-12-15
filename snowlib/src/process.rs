@@ -166,55 +166,30 @@ pub mod r#async {
             child.wait().await
         };
 
-        match timeout {
-            Some(duration) => {
-                match tokio::time::timeout(duration, wait_task).await {
-                    Ok(Ok(status)) => {
-                        let stdout = stdout_buf.lock().await.clone();
-                        let stderr = stderr_buf.lock().await.clone();
-                        Ok(CommandResult {
-                            stdout,
-                            stderr,
-                            status,
-                            timed_out: false,
-                        })
-                    }
-                    Ok(Err(e)) => Err(e),
-                    Err(_elapsed) => {
-                        // Timeout occurred - terminate the process
-                        tracing::warn!(
-                            "Process timed out after {:?}, sending SIGTERM to PID {}",
-                            duration,
-                            child_pid
-                        );
-
-                        let status = terminate_process(child, child_pid).await?;
-
-                        // Get whatever output was captured before timeout
-                        let stdout = stdout_buf.lock().await.clone();
-                        let stderr = stderr_buf.lock().await.clone();
-
-                        Ok(CommandResult {
-                            stdout,
-                            stderr,
-                            status,
-                            timed_out: true,
-                        })
-                    }
+        let (status, timed_out) = match timeout {
+            None => (wait_task.await?, false),
+            Some(duration) => match tokio::time::timeout(duration, wait_task).await {
+                Ok(status) => (status?, false),
+                Err(_) => {
+                    tracing::warn!(
+                        "Process timed out after {:?}, sending SIGTERM to PID {}",
+                        duration,
+                        child_pid
+                    );
+                    (terminate_process(child, child_pid).await?, true)
                 }
-            }
-            None => {
-                let status = wait_task.await?;
-                let stdout = stdout_buf.lock().await.clone();
-                let stderr = stderr_buf.lock().await.clone();
-                Ok(CommandResult {
-                    stdout,
-                    stderr,
-                    status,
-                    timed_out: false,
-                })
-            }
-        }
+            },
+        };
+
+        // On timeout the reader tasks may still be draining the pipes.
+        let stdout = std::mem::take(&mut *stdout_buf.lock().await);
+        let stderr = std::mem::take(&mut *stderr_buf.lock().await);
+        Ok(CommandResult {
+            stdout,
+            stderr,
+            status,
+            timed_out,
+        })
     }
 
     /// Stream output from an async reader to a shared buffer, optionally displaying via tracing
