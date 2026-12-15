@@ -157,10 +157,8 @@ impl NixBackend for SystemNixBackend {
         output_mode: OutputMode,
     ) -> Result<StorePath> {
         let target = format!(
-            ".#{}.{}.{}",
-            system_type.flake_attr(),
-            host,
-            system_type.build_path_suffix()
+            ".#{}.{host}.config.system.build.toplevel",
+            system_type.flake_attr()
         );
 
         let stdout = self

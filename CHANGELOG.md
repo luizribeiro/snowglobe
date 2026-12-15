@@ -22,6 +22,9 @@ options.
   separate `HookExecutor` and the duplicate map of hooks.
 - `DeployObserver::on_phase_complete` now takes a single `&PhaseResult`.
   It includes the phase name and every host’s outcome.
+- Use `SystemRebootBackend::default()` for the default reboot detector.
+  Removed unused helpers `DeployTarget::parse`, `DeployTarget::ssh_url`,
+  `SshDeployBackend::with_quiet` and `SystemType::build_path_suffix`.
 
 ## [0.1.0] - YYYY-MM-DD
 

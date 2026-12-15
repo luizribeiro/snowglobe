@@ -234,14 +234,6 @@ pub(crate) mod test_utils {
         }
     }
 
-    pub(crate) fn create_test_target_with_port(hostname: &str, port: Option<u16>) -> DeployTarget {
-        DeployTarget {
-            user: None,
-            hostname: hostname.to_string(),
-            port,
-        }
-    }
-
     pub(crate) fn create_test_store_path(path: &str) -> StorePath {
         StorePath::new(path.to_string())
     }

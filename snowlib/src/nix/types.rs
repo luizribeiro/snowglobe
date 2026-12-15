@@ -24,14 +24,6 @@ impl SystemType {
             Self::Darwin => "darwinConfigurations",
         }
     }
-
-    /// Get the system build path suffix for this system type
-    pub fn build_path_suffix(&self) -> &'static str {
-        match self {
-            Self::NixOS => "config.system.build.toplevel",
-            Self::Darwin => "config.system.build.toplevel",
-        }
-    }
 }
 
 /// Nix store path for a built configuration
@@ -99,22 +91,6 @@ mod tests {
     #[test]
     fn test_flake_attr_darwin() {
         assert_eq!(SystemType::Darwin.flake_attr(), "darwinConfigurations");
-    }
-
-    #[test]
-    fn test_build_path_suffix_nixos() {
-        assert_eq!(
-            SystemType::NixOS.build_path_suffix(),
-            "config.system.build.toplevel"
-        );
-    }
-
-    #[test]
-    fn test_build_path_suffix_darwin() {
-        assert_eq!(
-            SystemType::Darwin.build_path_suffix(),
-            "config.system.build.toplevel"
-        );
     }
 
     #[test]

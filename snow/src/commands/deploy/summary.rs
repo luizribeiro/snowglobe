@@ -225,7 +225,7 @@ pub(in crate::commands) fn success_line(hostname: &str, labels: &[impl AsRef<str
 /// What a phase's report indents its hosts by
 const HOST_INDENT: usize = 2;
 
-/// "✗ cactus at switch: <cause>", the cause cut to fit `width` columns
+/// Format a failure as `✗ cactus at switch: <cause>`, trimming the cause to fit `width` columns.
 fn failure_line(host: &snowlib::HostDeploymentResult, width: usize) -> String {
     let line = failed_host(&host_label(host), host.failed_at_step);
     match host.error_message.as_deref().map(error_summary) {

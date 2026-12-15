@@ -36,11 +36,6 @@ impl SystemRebootBackend {
         }
     }
 
-    /// Create a backend with default configuration
-    pub fn with_defaults() -> Self {
-        Self::new(RebootDetectionConfig::default())
-    }
-
     /// Set the SSH user for connections
     pub fn with_ssh_user(mut self, user: impl Into<String>) -> Self {
         self.ssh_user = Some(user.into());
@@ -316,7 +311,7 @@ impl SystemRebootBackend {
 
 impl Default for SystemRebootBackend {
     fn default() -> Self {
-        Self::with_defaults()
+        Self::new(RebootDetectionConfig::default())
     }
 }
 
@@ -526,10 +521,18 @@ esac
             r#"echo 2 > "$state/stale_polls"; echo boot-2 > "$state/next_boot_id"; exit 0"#,
         );
 
-        host.backend(6)
+        // Four one-second poll intervals, plus time for the fake SSH processes to start.
+        host.backend(15)
             .reboot_and_wait(&fake_target())
             .await
             .unwrap();
+        assert_eq!(
+            host.commands()
+                .iter()
+                .filter(|cmd| cmd.contains(BOOT_ID_PATH))
+                .count(),
+            5 // Initial boot ID, two stale reads, one disconnect, then a new ID.
+        );
     }
 
     #[tokio::test]
@@ -873,7 +876,7 @@ esac
 
     #[test]
     fn test_ssh_args_use_the_configured_connect_timeout_and_keepalives() {
-        let backend = SystemRebootBackend::with_defaults().with_ssh_user("pusher");
+        let backend = SystemRebootBackend::default().with_ssh_user("pusher");
 
         let args = backend
             .build_ssh_args(&fake_target(), "cat /proc/sys/kernel/random/boot_id")
@@ -893,7 +896,7 @@ esac
             ..fake_target()
         };
 
-        let args = SystemRebootBackend::with_defaults()
+        let args = SystemRebootBackend::default()
             .build_ssh_args(&target, "true")
             .join(" ");
 
@@ -905,13 +908,13 @@ esac
 
     #[test]
     fn test_reboot_backend_with_ssh_user() {
-        let backend = SystemRebootBackend::with_defaults().with_ssh_user("deploy");
+        let backend = SystemRebootBackend::default().with_ssh_user("deploy");
         assert_eq!(backend.ssh_user, Some("deploy".to_string()));
     }
 
     #[test]
     fn test_get_destination_with_backend_user() {
-        let backend = SystemRebootBackend::with_defaults().with_ssh_user("deploy");
+        let backend = SystemRebootBackend::default().with_ssh_user("deploy");
         let target = DeployTarget {
             user: Some("root".to_string()),
             hostname: "hedgehog.example.com".to_string(),
@@ -926,7 +929,7 @@ esac
 
     #[test]
     fn test_get_destination_without_backend_user() {
-        let backend = SystemRebootBackend::with_defaults();
+        let backend = SystemRebootBackend::default();
         let target = DeployTarget {
             user: Some("root".to_string()),
             hostname: "hedgehog.example.com".to_string(),

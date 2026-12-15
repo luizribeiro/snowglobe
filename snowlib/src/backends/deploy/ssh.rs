@@ -48,9 +48,9 @@ fn host_systems_from_output(host: &str, result: &CommandResult) -> Result<HostSy
     })
 }
 
-/// SSH-based deployer using subprocess commands (MVP implementation)
+/// Deploys Nix closures and activates them over SSH.
 pub struct SshDeployBackend {
-    /// Optional SSH user (defaults to root in target)
+    /// Overrides the user on the deployment target.
     pub ssh_user: Option<String>,
     /// Output mode for subprocess operations
     pub output_mode: OutputMode,
@@ -129,10 +129,6 @@ impl SshDeployBackend {
     pub fn with_output_mode(mut self, mode: OutputMode) -> Self {
         self.output_mode = mode;
         self
-    }
-
-    pub fn with_quiet(self) -> Self {
-        self.with_output_mode(OutputMode::Capture)
     }
 
     fn get_destination(&self, target: &DeployTarget) -> String {
@@ -280,37 +276,20 @@ impl DeployBackend for SshDeployBackend {
             }
         }
 
-        let (remote_args, command) = if helper_available {
-            let args = vec![
-                "sudo".to_string(),
-                "snowglobe-activate".to_string(),
-                store_path.as_str().to_string(),
-                mode_arg.to_string(),
-            ];
-            let cmd =
-                args_to_command_string("ssh", &args.iter().map(|s| s.as_str()).collect::<Vec<_>>());
-            (args, cmd)
+        let switch_to_configuration;
+        let remote_args: &[&str] = if helper_available {
+            &["sudo", "snowglobe-activate", store_path.as_str(), mode_arg]
         } else {
             tracing::warn!(
                 "snowglobe-activate not found on {}, falling back to direct activation. \
                  For better security, add the snowglobe module to your NixOS configuration.",
                 target.hostname
             );
-
-            let switch_to_configuration =
+            switch_to_configuration =
                 format!("{}/bin/switch-to-configuration", store_path.as_str());
-            let args = vec![
-                "sudo".to_string(),
-                switch_to_configuration,
-                mode_arg.to_string(),
-            ];
-            let cmd =
-                args_to_command_string("ssh", &args.iter().map(|s| s.as_str()).collect::<Vec<_>>());
-            (args, cmd)
+            &["sudo", &switch_to_configuration, mode_arg]
         };
-
-        let remote_args_refs: Vec<&str> = remote_args.iter().map(|s| s.as_str()).collect();
-        let ssh_args = self.ssh_args(target, Keepalive::Never, &remote_args_refs);
+        let ssh_args = self.ssh_args(target, Keepalive::Never, remote_args);
         let ssh_args_refs: Vec<&str> = ssh_args.iter().map(|s| s.as_str()).collect();
 
         let result = run_command(
@@ -328,6 +307,7 @@ impl DeployBackend for SshDeployBackend {
         })?;
 
         if !result.status.success() {
+            let command = args_to_command_string("ssh", remote_args);
             return Err(command_failed(&target.hostname, command, &result).into());
         }
 
@@ -343,6 +323,7 @@ impl Default for SshDeployBackend {
 
 #[cfg(test)]
 mod tests {
+    use super::super::common::test_utils::command_result;
     use super::*;
 
     #[test]
@@ -444,80 +425,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_copy_closure_error_includes_stderr() {
-        let deployer = SshDeployBackend::new();
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "nonexistent.invalid".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/fake-path".to_string());
-
-        let result = deployer.copy_closure(&target, &store_path).await;
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        let err_string = format!("{:?}", err);
-
-        assert!(
-            err_string.contains("DeployError") || err_string.contains("Failed"),
-            "Error should be a deployment error: {}",
-            err_string
+    async fn activation_failure_reports_remote_stderr() {
+        let (_dir, deployer) = fake_ssh_deployer(
+            r#"case "$*" in *"command -v snowglobe-activate") exit 0 ;; esac
+echo 'activation rejected by host' >&2
+exit 42"#,
         );
-    }
-
-    #[tokio::test]
-    async fn test_copy_closure_quiet_mode_captures_stderr() {
-        let deployer = SshDeployBackend::new().with_quiet();
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "nonexistent.invalid".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/fake-path".to_string());
-
-        let result = deployer.copy_closure(&target, &store_path).await;
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        let err_string = format!("{:?}", err);
-
-        assert!(
-            err_string.contains("DeployError") || err_string.contains("Failed"),
-            "Error should be captured in quiet mode: {}",
-            err_string
-        );
-    }
-
-    #[tokio::test]
-    async fn test_activate_error_includes_stderr() {
-        let deployer = SshDeployBackend::new();
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "nonexistent.invalid".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/fake-path".to_string());
-
-        let result = deployer
+        let error = deployer
             .activate(
-                &target,
-                &store_path,
-                ActivationMode::Test,
+                &condor(),
+                &StorePath::new(CONDOR_SYSTEM.to_owned()),
+                ActivationMode::Switch,
                 SystemType::NixOS,
             )
-            .await;
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        let err_string = format!("{:?}", err);
-
+            .await
+            .unwrap_err();
         assert!(
-            err_string.contains("DeployError")
-                || err_string.contains("SshFailed")
-                || err_string.contains("Failed"),
-            "Error should indicate SSH/deployment failure: {}",
-            err_string
+            crate::error::error_chain(&error).contains("activation rejected by host"),
+            "{error:?}"
         );
     }
 
@@ -911,173 +836,6 @@ case "$*" in "systemctl show"*) printf %s '{show_output}' ;; esac"#
             "{result:?}"
         );
         assert_eq!(logged_commands(&dir), ["command -v snowglobe-activate"]);
-    }
-
-    #[tokio::test]
-    async fn test_activate_with_different_modes() {
-        let deployer = SshDeployBackend::new();
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "nonexistent.invalid".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test-path".to_string());
-
-        for mode in [
-            ActivationMode::Switch,
-            ActivationMode::Boot,
-            ActivationMode::Test,
-            ActivationMode::DryActivate,
-        ] {
-            let result = deployer
-                .activate(&target, &store_path, mode, SystemType::NixOS)
-                .await;
-            assert!(result.is_err());
-        }
-    }
-
-    use super::super::common::test_utils::{
-        command_result, create_test_store_path, create_test_target_with_port,
-    };
-
-    fn create_test_backend() -> SshDeployBackend {
-        SshDeployBackend::new().with_quiet()
-    }
-
-    fn create_test_target(hostname: &str, port: Option<u16>) -> DeployTarget {
-        let mut target = create_test_target_with_port(hostname, port);
-        target.user = Some("root".to_string());
-        target
-    }
-
-    #[tokio::test]
-    async fn test_activate_switch_attempts_profile_update_via_ssh() {
-        let deployer = create_test_backend();
-        let target = create_test_target("nonexistent.invalid", None);
-        let store_path = create_test_store_path("/nix/store/test-system");
-
-        let result = deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS,
-            )
-            .await;
-
-        assert!(result.is_err());
-        let err_string = format!("{:?}", result.unwrap_err());
-
-        assert!(
-            err_string.contains("profile") || err_string.contains("SshFailed"),
-            "Expected error to mention profile update or SSH failure: {}",
-            err_string
-        );
-    }
-
-    #[tokio::test]
-    async fn test_activate_boot_attempts_profile_update_via_ssh() {
-        let deployer = create_test_backend();
-        let target = create_test_target("nonexistent.invalid", None);
-        let store_path = create_test_store_path("/nix/store/test-system");
-
-        let result = deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Boot,
-                SystemType::NixOS,
-            )
-            .await;
-
-        assert!(result.is_err());
-        let err_string = format!("{:?}", result.unwrap_err());
-
-        assert!(
-            err_string.contains("profile") || err_string.contains("SshFailed"),
-            "Expected error to mention profile update or SSH failure: {}",
-            err_string
-        );
-    }
-
-    #[tokio::test]
-    async fn test_activate_test_skips_profile_update_via_ssh() {
-        let deployer = create_test_backend();
-        let target = create_test_target("nonexistent.invalid", None);
-        let store_path = create_test_store_path("/nix/store/test-system");
-
-        let result = deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Test,
-                SystemType::NixOS,
-            )
-            .await;
-
-        assert!(result.is_err());
-        let err_string = format!("{:?}", result.unwrap_err());
-
-        assert!(
-            err_string.contains("SshFailed")
-                || err_string.contains("CommandFailed")
-                || err_string.contains("DeployError"),
-            "Expected SSH/activation error (not profile update): {}",
-            err_string
-        );
-    }
-
-    #[tokio::test]
-    async fn test_activate_dry_activate_skips_profile_update_via_ssh() {
-        let deployer = create_test_backend();
-        let target = create_test_target("nonexistent.invalid", None);
-        let store_path = create_test_store_path("/nix/store/test-system");
-
-        let result = deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::DryActivate,
-                SystemType::NixOS,
-            )
-            .await;
-
-        assert!(result.is_err());
-        let err_string = format!("{:?}", result.unwrap_err());
-
-        assert!(
-            err_string.contains("SshFailed")
-                || err_string.contains("CommandFailed")
-                || err_string.contains("DeployError"),
-            "Expected SSH/activation error: {}",
-            err_string
-        );
-    }
-
-    #[tokio::test]
-    async fn test_activate_with_realistic_store_paths() {
-        let deployer = create_test_backend();
-        let target = create_test_target("hedgehog.example.com", Some(22));
-        let store_path =
-            create_test_store_path("/nix/store/abc123def456-nixos-system-hedgehog-24.05");
-
-        let result = deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS,
-            )
-            .await;
-
-        assert!(result.is_err());
-        let err_string = format!("{:?}", result.unwrap_err());
-
-        assert!(
-            err_string.contains("profile") || err_string.contains("SshFailed"),
-            "Expected SSH or profile error: {}",
-            err_string
-        );
     }
 
     fn fake_ssh_add_deployer(script: &str) -> (tempfile::TempDir, SshDeployBackend) {
