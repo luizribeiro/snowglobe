@@ -1,7 +1,7 @@
 //! Tests for deployment
 //!
 //! This module is split into focused test files:
-//! - planning_tests: Tests for create_deployment_plans and reboot policies
+//! - planning_tests: Activation modes and reboot policies
 //! - deploy_tests: Basic deploy() function tests
 //! - workflow_tests: Full workflow integration tests
 //! - hook_tests: Hook integration tests
@@ -19,9 +19,7 @@ mod stage_order_tests;
 mod unchanged_tests;
 mod workflow_tests;
 
-use super::planning::create_deployment_plans;
 use super::*;
-use crate::backends::deploy::DeployTarget;
 use crate::backends::deploy::MockDeployBackend;
 use crate::backends::nix::MockNixBackend;
 use crate::hooks::HookStage;
@@ -60,25 +58,6 @@ fn make_host_metadata(
         ignored_failed_units: Vec::new(),
         hooks: Vec::new(),
     }
-}
-
-/// Helper to create a tuple for create_deployment_plans tests
-fn make_host(
-    name: &str,
-    phase: Option<&str>,
-    reboot_policy: RebootPolicy,
-) -> (HostMetadata, DeployTarget, StorePath) {
-    let metadata = make_host_metadata(name, phase, reboot_policy);
-
-    let target = DeployTarget {
-        user: Some("root".to_string()),
-        hostname: format!("{}.example.com", name),
-        port: None,
-    };
-
-    let store_path = StorePath::new(format!("/nix/store/fake-{}", name));
-
-    (metadata, target, store_path)
 }
 
 /// Helper to create a HookExecutor from a list of hosts

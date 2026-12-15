@@ -1,24 +1,19 @@
-//! Host deployment pipeline execution
-//!
-//! This module handles the execution of the deployment pipeline for individual hosts.
-//! The pipeline consists of: Build → Copy → Plan → Activate → Reboot
-//!
-//! The pipeline is fully async, using tokio for concurrent execution of hosts.
+//! Per-host deployment and failure handling.
 
 use crate::backends::deploy::{activate_reporting_failed_units, DeployTarget};
 use crate::error::summary::error_summary;
 use crate::error::{error_chain, DeployError, Result, SnowError};
 use crate::hooks::HookStage;
 use crate::host::HostMetadata;
-use crate::nix::{StorePath, SystemType};
+use crate::nix::{ActivationMode, StorePath};
 use crate::observer::HostEvent;
 use std::collections::HashMap;
 use std::future::Future;
 
 use super::config::DeployStrategy;
 use super::context::DeployContext;
-use super::planning::create_deployment_plans;
-use super::results::{DeployPlan, HostDeploymentResult, PipelineStep};
+use super::planning::plan_host;
+use super::results::{HostDeploymentResult, PipelineStep};
 use super::serial::{PhaseScheduler, Section};
 
 /// Execute hooks for a specific stage
@@ -141,16 +136,16 @@ impl HostRun<'_, '_> {
 
     async fn reboot(
         &self,
-        plan: &DeployPlan,
+        target: &DeployTarget,
         context: FailureContext<'_>,
     ) -> std::result::Result<(), Stopped> {
         self.step(
             PipelineStep::Reboot,
             context,
-            self.deploy_ctx.reboot_backend.reboot_and_wait(&plan.target),
+            self.deploy_ctx.reboot_backend.reboot_and_wait(target),
         )
         .await
-        .map_err(|failure| activated_but_reboot_failed(failure, plan))?;
+        .map_err(activated_but_reboot_failed)?;
         self.hooks(HookStage::PostReboot, PipelineStep::Reboot, context)
             .await
     }
@@ -259,7 +254,13 @@ impl HostRun<'_, '_> {
             .step(
                 PipelineStep::Plan,
                 deployable,
-                plan_host(deploy_ctx, self.metadata, &target, &store_path),
+                plan_host(
+                    self.metadata,
+                    &target,
+                    &store_path,
+                    deploy_ctx.reboot_backend,
+                    deploy_ctx.config,
+                ),
             )
             .await?;
 
@@ -271,22 +272,21 @@ impl HostRun<'_, '_> {
 
         let ignored_failing = self
             .step(
-                PipelineStep::Activate(plan.activation_mode),
+                PipelineStep::Activate(plan.mode),
                 deployable,
                 activate_reporting_failed_units(
                     deploy_ctx.deploy_backend,
                     &target,
                     &store_path,
-                    plan.activation_mode,
+                    plan.mode,
                     self.metadata.system_type,
                     &self.metadata.ignored_failed_units,
                 ),
             )
             .await?;
 
-        let rebooted = should_reboot(deploy_ctx, &plan);
-        if rebooted {
-            self.reboot(&plan, deployable).await?;
+        if plan.reboot {
+            self.reboot(&target, deployable).await?;
         }
 
         self.hooks(HookStage::PostDeploy, PipelineStep::PostDeploy, deployable)
@@ -297,8 +297,8 @@ impl HostRun<'_, '_> {
             hostname: hostname.to_string(),
             success: true,
             failed_at_step: None,
-            activation_mode: Some(plan.activation_mode),
-            rebooted,
+            activation_mode: Some(plan.mode),
+            rebooted: plan.reboot,
             unchanged: false,
             optional: false,
             ignored_failing,
@@ -324,17 +324,14 @@ fn failure_summary(error: &SnowError) -> String {
     error_summary(&failure_reason(error)).to_string()
 }
 
-fn activated_but_reboot_failed(mut failure: Stopped, plan: &DeployPlan) -> Stopped {
-    failure.activation_mode = Some(plan.activation_mode);
+fn activated_but_reboot_failed(mut failure: Stopped) -> Stopped {
+    failure.activation_mode = Some(ActivationMode::Boot);
     failure.error_message = failure
         .error_message
         .map(|msg| format!("Deployment succeeded but reboot failed: {}", msg));
     failure
 }
 
-/// Execute the full deployment pipeline for a single host
-///
-/// This function is called concurrently for each host in a phase using tokio tasks.
 pub(super) async fn execute_host_pipeline(
     deploy_ctx: &DeployContext<'_>,
     host_metadata: &HostMetadata,
@@ -377,46 +374,6 @@ async fn is_unchanged(
             Ok(false)
         }
     }
-}
-
-/// Choose the activation mode for a host (with reboot detection)
-async fn plan_host(
-    deploy_ctx: &DeployContext<'_>,
-    host_metadata: &HostMetadata,
-    target: &DeployTarget,
-    store_path: &StorePath,
-) -> Result<DeployPlan> {
-    let (plans, blocked) = create_deployment_plans(
-        vec![(host_metadata.clone(), target.clone(), store_path.clone())],
-        deploy_ctx.reboot_backend,
-        deploy_ctx.config.strategy,
-        deploy_ctx.config.force,
-    )
-    .await?;
-
-    if let Some(blocked) = blocked.into_iter().next() {
-        return Err(crate::error::SnowError::Deploy(
-            crate::error::DeployError::Failed {
-                host: blocked.hostname,
-                source: std::io::Error::other(blocked.reason),
-            },
-        ));
-    }
-
-    plans.into_iter().next().ok_or_else(|| {
-        crate::error::SnowError::Deploy(crate::error::DeployError::Failed {
-            host: host_metadata.name.clone(),
-            source: std::io::Error::other("No deployment plan created"),
-        })
-    })
-}
-
-/// Whether the host gets rebooted after activation; Darwin hosts never are
-fn should_reboot(deploy_ctx: &DeployContext<'_>, plan: &DeployPlan) -> bool {
-    deploy_ctx.config.allow_reboot
-        && plan.metadata.system_type == SystemType::NixOS
-        && plan.activation_mode == crate::nix::ActivationMode::Boot
-        && plan.reboot_check.is_required()
 }
 
 #[cfg(test)]

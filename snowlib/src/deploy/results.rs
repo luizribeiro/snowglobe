@@ -1,27 +1,7 @@
-use crate::backends::deploy::DeployTarget;
-use crate::backends::reboot::RebootCheck;
 use crate::error::DeployError;
-use crate::host::HostMetadata;
-use crate::nix::{ActivationMode, StorePath};
+use crate::nix::ActivationMode;
 use std::fmt;
 use std::time::Duration;
-
-/// A deployment plan for a single host
-#[derive(Debug, Clone)]
-pub struct DeployPlan {
-    pub metadata: HostMetadata,
-    pub target: DeployTarget,
-    pub store_path: StorePath,
-    pub activation_mode: ActivationMode,
-    pub reboot_check: RebootCheck,
-}
-
-/// A host that was blocked from deployment
-#[derive(Debug, Clone)]
-pub struct BlockedHost {
-    pub hostname: String,
-    pub reason: String,
-}
 
 /// Pipeline step where deployment can succeed or fail
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -334,8 +314,26 @@ mod tests {
     }
 
     #[test]
+    fn test_deployment_counts_mixed_outcomes() {
+        let results = p3_results(
+            vec![
+                host("bravo", None),
+                host("condor", Some(PipelineStep::Copy)),
+                host("raven", None),
+            ],
+            vec![],
+        );
+        assert_eq!(results.success_count(), 2);
+        assert_eq!(results.failure_count(), 1);
+        assert!(!results.all_succeeded());
+    }
+
+    #[test]
     fn test_failure_error_when_all_succeeded() {
         let results = p3_results(vec![host("bravo", None), host("raven", None)], vec![]);
+        assert_eq!(results.success_count(), 2);
+        assert_eq!(results.failure_count(), 0);
+        assert!(results.all_succeeded());
 
         assert!(results.failure_error().is_none());
     }

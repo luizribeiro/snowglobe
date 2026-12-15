@@ -30,10 +30,7 @@ pub use context::DeployContext;
 pub use hooks::HookExecutor;
 pub(crate) use phase::check_phase;
 pub use phase::{is_name_char, ALL_HOSTS, NEVER, UNPHASED};
-pub use results::{
-    BlockedHost, DeployPlan, DeployResults, HostDeploymentResult, PhaseResult, PipelineStep,
-    SkippedPhase,
-};
+pub use results::{DeployResults, HostDeploymentResult, PhaseResult, PipelineStep, SkippedPhase};
 
 use crate::error::Result;
 use crate::host::HostMetadata;
