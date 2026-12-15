@@ -93,63 +93,16 @@ fn make_hook_executor(
     crate::deploy::hooks::HookExecutor::new(hook_backend, hooks_by_host)
 }
 
-#[derive(Clone)]
+#[derive(Default)]
 struct TestObserver {
-    events: Arc<Mutex<Vec<String>>>,
-    done: Arc<Mutex<Vec<HostDeploymentResult>>>,
-    completed: Arc<Mutex<Vec<PhaseResult>>>,
+    events: Mutex<Vec<String>>,
+    done: Mutex<Vec<HostDeploymentResult>>,
+    completed: Mutex<Vec<PhaseResult>>,
 }
 
 impl TestObserver {
-    fn new() -> Self {
-        Self {
-            events: Arc::new(Mutex::new(Vec::new())),
-            done: Arc::new(Mutex::new(Vec::new())),
-            completed: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    fn get_events(&self) -> Vec<String> {
-        self.events.lock().unwrap().clone()
-    }
-
     fn record(&self, event: String) {
         self.events.lock().unwrap().push(event);
-    }
-}
-
-/// The step-level names these tests have always asserted on, e.g.
-/// "build_start:cactus" or "activation_complete:cactus:failed"
-fn step_event_name(hostname: &str, event: &crate::observer::HostEvent) -> Option<String> {
-    use crate::observer::HostEvent;
-    let step_name = |step: &PipelineStep| match step {
-        PipelineStep::Build => Some("build"),
-        PipelineStep::Copy => Some("copy"),
-        PipelineStep::Activate(_) => Some("activation"),
-        PipelineStep::Reboot => Some("reboot"),
-        _ => None,
-    };
-    let failed = |step: &PipelineStep| {
-        if matches!(step, PipelineStep::Activate(_)) {
-            "failed"
-        } else {
-            "fail"
-        }
-    };
-    match event {
-        HostEvent::Started(step) => Some(format!("{}_start:{hostname}", step_name(step)?)),
-        HostEvent::Finished(step) => Some(format!("{}_complete:{hostname}:ok", step_name(step)?)),
-        HostEvent::Failed { step, .. } => Some(format!(
-            "{}_complete:{hostname}:{}",
-            step_name(step)?,
-            failed(step)
-        )),
-        HostEvent::Unchanged => Some(format!("unchanged:{hostname}")),
-        HostEvent::WaitingForSerialGroup { group, holder } => Some(format!(
-            "serial_wait:{hostname}:{group}:{}",
-            holder.as_deref().unwrap_or("-")
-        )),
-        HostEvent::Done(_) => None,
     }
 }
 
@@ -166,11 +119,11 @@ impl DeployObserver for TestObserver {
                 self.done.lock().unwrap().push(result.clone());
                 self.record(format!("done:{hostname}"));
             }
-            HostEvent::Unchanged | HostEvent::WaitingForSerialGroup { .. } => {}
-        }
-        // Many tests assert on these step-level names as well
-        if let Some(name) = step_event_name(hostname, event) {
-            self.record(name);
+            HostEvent::Unchanged => self.record(format!("unchanged:{hostname}")),
+            HostEvent::WaitingForSerialGroup { group, holder } => self.record(format!(
+                "serial_wait:{hostname}:{group}:{}",
+                holder.as_deref().unwrap_or("-")
+            )),
         }
     }
 
@@ -256,13 +209,11 @@ impl DeployHarness {
 
     async fn run(&self, hosts: Vec<HostMetadata>) -> HarnessRun {
         let (results, observer) = self.run_deploy(hosts).await;
-        let done = observer.done.lock().unwrap().clone();
-        let completed = observer.completed.lock().unwrap().clone();
         HarnessRun {
             results: results.unwrap(),
-            events: observer.get_events(),
-            done,
-            completed,
+            events: observer.events.into_inner().unwrap(),
+            done: observer.done.into_inner().unwrap(),
+            completed: observer.completed.into_inner().unwrap(),
             executed_hooks: self.hook_backend.get_executed_hooks(),
         }
     }
@@ -270,7 +221,7 @@ impl DeployHarness {
     /// The deployment's outcome, including an error, and what the observer saw
     async fn run_deploy(&self, hosts: Vec<HostMetadata>) -> (Result<DeployResults>, TestObserver) {
         let flake = Flake::test_context();
-        let observer = TestObserver::new();
+        let observer = TestObserver::default();
         let hook_backend = self
             .real_hook_backend
             .clone()
@@ -325,11 +276,10 @@ fn assert_done_with_final_results(run: &HarnessRun, hosts: &[&str]) {
         let reported: Vec<_> = run.done.iter().filter(|r| r.hostname == *host).collect();
         assert_eq!(reported, vec![run.host(host)], "{host}");
         let done = position(run, &format!("done:{host}"));
-        let host_of = |event: &String| event.split(':').nth(1).map(str::to_string);
         assert!(
             run.events[done + 1..]
                 .iter()
-                .all(|e| host_of(e).as_deref() != Some(host)),
+                .all(|e| e.split(':').nth(1) != Some(*host)),
             "{host} reported after done: {:?}",
             run.events
         );

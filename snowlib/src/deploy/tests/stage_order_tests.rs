@@ -22,11 +22,10 @@ async fn test_host_blocked_by_planning_is_never_drained() {
     assert_eq!(host.failed_at_step, Some(PipelineStep::Plan));
     let stages: Vec<HookStage> = run.executed_hooks.iter().map(|(_, s, _, _)| *s).collect();
     assert_eq!(stages, vec![HookStage::OnFailure]);
-    assert!(
-        !run.has_event_starting_with("activation_start"),
-        "{:?}",
-        run.events
-    );
+    assert!(harness
+        .deployer
+        .activations_for(&format!("{}.example.com", host.hostname))
+        .is_empty());
 }
 
 #[tokio::test]
@@ -55,8 +54,8 @@ async fn test_hooks_wrap_activation_in_order() {
 
     assert!(run.results.all_succeeded());
     let pre = position(&run, "hooks_complete:seahorse:pre-deploy:ok");
-    let activate = position(&run, "activation_start:seahorse");
-    let activated = position(&run, "activation_complete:seahorse:ok");
+    let activate = position(&run, "started:seahorse:switch");
+    let activated = position(&run, "finished:seahorse:switch");
     let post = position(&run, "hooks_start:seahorse:post-deploy");
     assert!(
         pre < activate && activate < activated && activated < post,
@@ -78,11 +77,10 @@ async fn test_failed_drain_does_not_start_activation() {
     let host = run.host("vineyard");
     assert!(!host.success);
     assert_eq!(host.failed_at_step, Some(PipelineStep::PreDeploy));
-    assert!(
-        !run.has_event_starting_with("activation_start"),
-        "{:?}",
-        run.events
-    );
+    assert!(harness
+        .deployer
+        .activations_for(&format!("{}.example.com", host.hostname))
+        .is_empty());
 }
 
 fn executed_stages(run: &HarnessRun) -> Vec<HookStage> {
@@ -109,7 +107,7 @@ async fn test_post_deploy_runs_last_after_a_reboot() {
             HookStage::PostDeploy
         ]
     );
-    let rebooted = position(&run, "reboot_complete:limestone:ok");
+    let rebooted = position(&run, "finished:limestone:reboot");
     let post_deploy = position(&run, "hooks_start:limestone:post-deploy");
     assert!(rebooted < post_deploy, "{:?}", run.events);
 }
@@ -250,7 +248,7 @@ async fn test_local_hook_with_missing_store_path_fails_before_any_build() {
     ];
 
     let (result, observer) = DeployHarness::new().run_deploy(hosts).await;
-    let events = observer.get_events();
+    let events = observer.events.into_inner().unwrap();
 
     assert!(
         matches!(
@@ -304,11 +302,8 @@ async fn test_hung_ssh_agent_stops_the_deploy_before_any_build() {
             crate::error::DeployError::SshAgentNotResponding { .. }
         ))
     ));
-    assert!(
-        observer.get_events().is_empty(),
-        "{:?}",
-        observer.get_events()
-    );
+    let events = observer.events.into_inner().unwrap();
+    assert!(events.is_empty(), "{events:?}");
     assert_eq!(harness.deployer.copy_count("cactus.example.com"), 0);
 }
 
@@ -346,7 +341,10 @@ async fn test_darwin_hosts_stop_a_deploy_that_does_not_switch_before_any_build()
             ),
             "{strategy:?}: {result:?}"
         );
-        assert!(observer.get_events().is_empty(), "{strategy:?}");
+        assert!(
+            observer.events.into_inner().unwrap().is_empty(),
+            "{strategy:?}"
+        );
         assert!(harness.hook_backend.get_executed_hooks().is_empty());
         assert_eq!(harness.deployer.copy_count("bravo.example.com"), 0);
     }

@@ -14,8 +14,8 @@ async fn test_deploy_with_single_phase() {
     assert_eq!(run.results.success_count(), 2);
     assert_eq!(run.results.failure_count(), 0);
     assert!(run.has_event("phase_start:p1:2"));
-    assert!(run.has_event("activation_complete:host1:ok"));
-    assert!(run.has_event("activation_complete:host2:ok"));
+    assert!(run.has_event("finished:host1:switch"));
+    assert!(run.has_event("finished:host2:switch"));
     assert!(run.has_event("phase_complete:p1:ok"));
 }
 
@@ -149,18 +149,6 @@ async fn test_hosts_without_a_phase_are_skipped_when_a_phase_fails() {
 
 #[tokio::test]
 async fn test_deploy_with_multiple_phases() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_detector = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
     // Note: hosts are intentionally out of order to test sorting
     let hosts = vec![
         make_host_metadata("host3", Some("p2"), RebootPolicy::Auto),
@@ -169,24 +157,17 @@ async fn test_deploy_with_multiple_phases() {
 
     let config = create_deploy_config(DeployStrategy::Switch, 2);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_detector,
-            &config,
-            &observer,
-            None,
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert_eq!(results.success_count(), 2);
+    assert_eq!(run.results.success_count(), 2);
 
     // Check that phases were executed in order
-    let events = observer.get_events();
+    let events = run.events;
     let p1_start = events.iter().position(|e| e == "phase_start:p1:1").unwrap();
     let p2_start = events.iter().position(|e| e == "phase_start:p2:1").unwrap();
 
@@ -195,19 +176,8 @@ async fn test_deploy_with_multiple_phases() {
 
 #[tokio::test]
 async fn test_deploy_stops_on_phase_failure() {
-    // Test that when phase p1 fails, phase p2 never starts
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
     let deployer =
         MockDeployBackend::new().with_activate_failures(vec!["host1.example.com".to_string()]);
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_detector = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
 
     let hosts = vec![
         make_host_metadata("host1", Some("p1"), RebootPolicy::Auto),
@@ -216,31 +186,25 @@ async fn test_deploy_stops_on_phase_failure() {
 
     let config = create_deploy_config(DeployStrategy::Switch, 2);
 
-    // When activation fails, deploy() returns Err
-    let result = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_detector,
-            &config,
-            &observer,
-            None,
-        );
-        deploy(&deploy_ctx, hosts).await
-    };
+    let run = DeployHarness {
+        config,
+        deployer,
+        ..DeployHarness::new()
+    }
+    .run(hosts)
+    .await;
 
     // Deploy should succeed but with failures and skipped phases
-    let results = result.expect("Deploy should succeed structurally");
-    assert!(!results.all_succeeded(), "Deploy should have failures");
-    assert_eq!(results.failure_count(), 1);
+
+    assert!(!run.results.all_succeeded(), "Deploy should have failures");
+    assert_eq!(run.results.failure_count(), 1);
     assert_eq!(
-        results.skipped_phases.len(),
+        run.results.skipped_phases.len(),
         1,
         "Phase p2 should be skipped"
     );
 
-    let events = observer.get_events();
+    let events = run.events;
 
     // Phase p1 should have completed (with failure)
     assert!(events.contains(&"phase_complete:p1:failed".to_string()));
@@ -289,7 +253,7 @@ async fn test_units_failing_after_activation_fail_the_host_and_halt_later_phases
     );
     assert!(!run.results.all_succeeded());
     assert_eq!(run.results.skipped_phases.len(), 1, "{:?}", run.results);
-    assert!(!run.has_event_starting_with("build_start:cactus"));
+    assert!(!run.has_event("started:cactus:build"));
 }
 
 #[tokio::test]

@@ -116,7 +116,10 @@ async fn test_hook_failures_are_not_reported_as_failed_steps() {
         Some(PipelineStep::PreDeploy)
     );
     assert!(failed_events(&run).is_empty(), "{:?}", run.events);
-    assert!(!run.has_event_starting_with("activation_complete"));
+    assert!(harness
+        .deployer
+        .activations_for("vineyard.example.com")
+        .is_empty());
 }
 
 #[tokio::test]
@@ -136,8 +139,8 @@ async fn test_failed_post_reboot_hook_leaves_the_reboot_finished() {
         run.host("limestone").failed_at_step,
         Some(PipelineStep::Reboot)
     );
-    assert!(run.has_event("reboot_complete:limestone:ok"));
-    assert!(!run.has_event("reboot_complete:limestone:fail"));
+    assert!(run.has_event("finished:limestone:reboot"));
+    assert!(!run.has_event_starting_with("failed:limestone:reboot:"));
     assert!(failed_events(&run).is_empty(), "{:?}", run.events);
 }
 

@@ -44,14 +44,12 @@ async fn test_unchanged_host_skips_hooks_activation_and_reboot() {
         run.executed_hooks
     );
     assert!(run.has_event("unchanged:pomegranates"));
-    for step in ["copy_start", "activation_start", "reboot_start"] {
-        assert!(
-            !run.has_event_starting_with(step),
-            "{} happened: {:?}",
-            step,
-            run.events
-        );
-    }
+    assert_eq!(harness.deployer.copy_count("pomegranates.example.com"), 0);
+    assert!(harness
+        .deployer
+        .activations_for("pomegranates.example.com")
+        .is_empty());
+    assert!(!run.has_event("started:pomegranates:reboot"));
 }
 
 #[tokio::test]
@@ -71,7 +69,7 @@ async fn test_host_booting_a_different_system_is_deployed() {
     assert!(host.success);
     assert!(!host.unchanged);
     assert!(host.rebooted, "rebootPolicy always reboots a changed host");
-    assert!(run.has_event_starting_with("activation_start:pufferfish"));
+    assert!(run.has_event("started:pufferfish:boot"));
     assert!(run
         .executed_hooks
         .iter()
@@ -95,7 +93,7 @@ async fn test_host_with_unreadable_systems_is_deployed() {
     let host = run.host("alpha");
     assert!(host.success);
     assert!(!host.unchanged);
-    assert!(run.has_event_starting_with("activation_start:alpha"));
+    assert!(run.has_event("started:alpha:switch"));
 }
 
 #[tokio::test]
@@ -121,7 +119,7 @@ async fn test_host_whose_check_times_out_fails_before_the_copy() {
         "{:?}",
         condor.error_message
     );
-    assert!(!run.has_event_starting_with("copy_start:condor"));
+    assert!(!run.has_event("started:condor:copy"));
     assert!(run.host("alpha").success);
 }
 
@@ -143,8 +141,11 @@ async fn test_only_unchanged_hosts_are_skipped_in_a_phase() {
     assert!(run.results.all_succeeded());
     assert!(run.host("bravo").unchanged);
     assert!(!run.host("cactus").unchanged);
-    assert!(run.has_event_starting_with("activation_start:cactus"));
-    assert!(!run.has_event_starting_with("activation_start:bravo"));
+    assert!(run.has_event("started:cactus:switch"));
+    assert!(harness
+        .deployer
+        .activations_for("bravo.example.com")
+        .is_empty());
 }
 
 #[tokio::test]
@@ -161,7 +162,7 @@ async fn test_redeploy_deploys_unchanged_host() {
     let host = run.host("kestrel");
     assert!(host.success);
     assert!(!host.unchanged);
-    assert!(run.has_event_starting_with("activation_start:kestrel"));
+    assert!(run.has_event("started:kestrel:boot"));
     assert!(run
         .executed_hooks
         .iter()

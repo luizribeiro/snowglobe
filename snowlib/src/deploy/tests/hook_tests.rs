@@ -4,26 +4,8 @@ use super::*;
 use crate::backends::hook::MockHookBackend;
 use crate::hooks::{HookConfig, HookLocation, HookStage};
 
-// ============================================================================
-// Hook Integration Tests
-// ============================================================================
-
 #[tokio::test]
 async fn test_deploy_with_pre_deploy_hooks() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         hooks: vec![
             HookConfig::test_fixture(
@@ -42,27 +24,18 @@ async fn test_deploy_with_pre_deploy_hooks() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 2);
     assert_eq!(executed_hooks[0].1, HookStage::PreDeploy);
     assert_eq!(executed_hooks[0].2, HookLocation::Local);
@@ -74,20 +47,6 @@ async fn test_deploy_with_pre_deploy_hooks() {
 
 #[tokio::test]
 async fn test_deploy_with_post_deploy_hooks() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         hooks: vec![HookConfig::test_fixture(
             "test-hook",
@@ -98,27 +57,18 @@ async fn test_deploy_with_post_deploy_hooks() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 1);
     assert_eq!(executed_hooks[0].1, HookStage::PostDeploy);
     assert_eq!(executed_hooks[0].2, HookLocation::Remote);
@@ -127,17 +77,6 @@ async fn test_deploy_with_post_deploy_hooks() {
 
 #[tokio::test]
 async fn test_deploy_with_post_reboot_hooks() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-
-    use crate::backends::reboot::MockRebootBackend;
-    let reboot_backend = MockRebootBackend::new();
-
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         hooks: vec![HookConfig::test_fixture(
             "test-hook",
@@ -148,33 +87,24 @@ async fn test_deploy_with_post_reboot_hooks() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Always)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     assert!(
         phase_result.hosts[0].rebooted,
         "Host should have rebooted due to reboot_policy=Always"
     );
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 1);
     assert_eq!(executed_hooks[0].1, HookStage::PostReboot);
     assert_eq!(executed_hooks[0].2, HookLocation::Local);
@@ -183,17 +113,10 @@ async fn test_deploy_with_post_reboot_hooks() {
 
 #[tokio::test]
 async fn test_deploy_post_reboot_hooks_not_executed_when_reboot_fails() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-
     use crate::backends::reboot::MockRebootBackend;
+
     let reboot_backend =
         MockRebootBackend::new().with_reboot_failures(vec!["test-host".to_string()]);
-
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
 
     let hosts = vec![HostMetadata {
         hooks: vec![HookConfig::test_fixture(
@@ -205,30 +128,22 @@ async fn test_deploy_post_reboot_hooks_not_executed_when_reboot_fails() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Always)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        reboot_backend,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
     assert!(
-        !results.all_succeeded(),
+        !run.results.all_succeeded(),
         "Deploy should fail when reboot fails"
     );
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     assert!(
         !phase_result.hosts[0].rebooted,
         "Host should not be marked as rebooted when reboot fails"
@@ -238,7 +153,7 @@ async fn test_deploy_post_reboot_hooks_not_executed_when_reboot_fails() {
         "Host deployment should fail when reboot fails"
     );
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(
         executed_hooks.len(),
         0,
@@ -248,20 +163,7 @@ async fn test_deploy_post_reboot_hooks_not_executed_when_reboot_fails() {
 
 #[tokio::test]
 async fn test_deploy_pre_deploy_hook_failure_aborts_deployment() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend =
-        Arc::new(MockHookBackend::new().with_local_failures(vec!["kubectl".to_string()]));
+    let hook_backend = MockHookBackend::new().with_local_failures(vec!["kubectl".to_string()]);
 
     let hosts = vec![HostMetadata {
         hooks: vec![HookConfig::test_fixture(
@@ -273,54 +175,33 @@ async fn test_deploy_pre_deploy_hook_failure_aborts_deployment() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        hook_backend: Arc::new(hook_backend),
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(!results.all_succeeded());
-    assert_eq!(results.failure_count(), 1);
+    assert!(!run.results.all_succeeded());
+    assert_eq!(run.results.failure_count(), 1);
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     assert_eq!(
         phase_result.hosts[0].failed_at_step,
         Some(PipelineStep::PreDeploy),
         "Pre-deploy hook failure should be reported at its own step"
     );
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 1);
 }
 
 #[tokio::test]
 async fn test_deploy_hook_failure_with_continue_on_failure() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend =
-        Arc::new(MockHookBackend::new().with_local_failures(vec!["kubectl".to_string()]));
+    let hook_backend = MockHookBackend::new().with_local_failures(vec!["kubectl".to_string()]);
 
     let mut hook = HookConfig::test_fixture(
         "test-hook",
@@ -335,39 +216,27 @@ async fn test_deploy_hook_failure_with_continue_on_failure() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        hook_backend: Arc::new(hook_backend),
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    assert!(run.has_event("hook_complete:test-host:pre-deploy:test-hook:fail"));
+    assert!(run.has_event("hooks_complete:test-host:pre-deploy:fail"));
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 1);
 }
 
 #[tokio::test]
 async fn test_deploy_on_failure_hooks_execute_when_build_fails() {
-    let flake = Flake::test_context();
     let nix_backend = MockNixBackend::new().with_build_failures(vec!["test-host".to_string()]);
-    let deployer = MockDeployBackend::new();
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::default();
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
 
     let hosts = vec![HostMetadata {
         hooks: vec![
@@ -387,28 +256,20 @@ async fn test_deploy_on_failure_hooks_execute_when_build_fails() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        nix_backend,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(!results.all_succeeded());
-    assert_eq!(results.failure_count(), 1);
+    assert!(!run.results.all_succeeded());
+    assert_eq!(run.results.failure_count(), 1);
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert!(
         executed_hooks.iter().any(|h| h.1 == HookStage::OnFailure),
         "OnFailure hook should execute when build fails"
@@ -421,14 +282,8 @@ async fn test_deploy_on_failure_hooks_execute_when_build_fails() {
 
 #[tokio::test]
 async fn test_deploy_on_failure_hooks_execute_when_copy_fails() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
     let deployer =
         MockDeployBackend::new().with_copy_failures(vec!["test-host.example.com".to_string()]);
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::default();
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
 
     let hosts = vec![HostMetadata {
         hooks: vec![HookConfig::test_fixture(
@@ -440,98 +295,25 @@ async fn test_deploy_on_failure_hooks_execute_when_copy_fails() {
         ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        deployer,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(!results.all_succeeded());
+    assert!(!run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 1);
     assert_eq!(executed_hooks[0].1, HookStage::OnFailure);
 }
 
 #[tokio::test]
-async fn test_deploy_environment_variables_passed_to_hooks() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
-    let hosts = vec![HostMetadata {
-        hooks: vec![HookConfig::test_fixture(
-            "test-hook",
-            HookStage::PreDeploy,
-            HookLocation::Local,
-            "echo $SNOW_HOSTNAME $SNOW_PHASE $SNOW_STORE_PATH",
-        )],
-        ..make_host_metadata("test-host", Some("production"), RebootPolicy::Auto)
-    }];
-
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
-    let config = create_deploy_config(DeployStrategy::Switch, 1);
-
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
-    }
-    .unwrap();
-
-    assert!(results.all_succeeded());
-
-    let executed_hooks = hook_backend.get_executed_hooks();
-    assert_eq!(executed_hooks.len(), 1);
-    assert_eq!(executed_hooks[0].0, "test-host");
-}
-
-#[tokio::test]
 async fn test_deploy_hooks_execute_in_parallel_for_multiple_hosts() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![
         HostMetadata {
             hooks: vec![HookConfig::test_fixture(
@@ -553,27 +335,18 @@ async fn test_deploy_hooks_execute_in_parallel_for_multiple_hosts() {
         },
     ];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 2);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 2);
     assert!(executed_hooks.iter().any(|h| h.0 == "host1"));
     assert!(executed_hooks.iter().any(|h| h.0 == "host2"));
@@ -581,21 +354,8 @@ async fn test_deploy_hooks_execute_in_parallel_for_multiple_hosts() {
 
 #[tokio::test]
 async fn test_deploy_hook_failure_in_one_host_doesnt_affect_others() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(
-        MockHookBackend::new().with_remote_failures(vec!["host1.example.com".to_string()]),
-    );
+    let hook_backend =
+        MockHookBackend::new().with_remote_failures(vec!["host1.example.com".to_string()]);
 
     let hosts = vec![
         HostMetadata {
@@ -618,28 +378,20 @@ async fn test_deploy_hook_failure_in_one_host_doesnt_affect_others() {
         },
     ];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 2);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        hook_backend: Arc::new(hook_backend),
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert_eq!(results.success_count(), 1);
-    assert_eq!(results.failure_count(), 1);
+    assert_eq!(run.results.success_count(), 1);
+    assert_eq!(run.results.failure_count(), 1);
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     let host1_result = phase_result
         .hosts
         .iter()
@@ -656,89 +408,7 @@ async fn test_deploy_hook_failure_in_one_host_doesnt_affect_others() {
 }
 
 #[tokio::test]
-async fn test_deploy_hook_with_explicit_environment() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-
-    let hook_backend = Arc::new(MockHookBackend::new());
-
-    let mut hook = HookConfig::test_fixture(
-        "env-test",
-        HookStage::PreDeploy,
-        HookLocation::Local,
-        "echo $CUSTOM_VAR",
-    );
-    hook.environment
-        .insert("CUSTOM_VAR".to_string(), "custom_value".to_string());
-
-    let hosts = vec![HostMetadata {
-        name: "test-host".to_string(),
-        fqdn: Some("test-host.local".to_string()),
-        phase: Some("test".to_string()),
-        tags: vec![],
-        reboot_policy: RebootPolicy::Never,
-        system_type: SystemType::NixOS,
-        system: None,
-        serial_group: None,
-        ssh_port: None,
-        optional: false,
-        ignored_failed_units: Vec::new(),
-        hooks: vec![hook],
-    }];
-
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
-    let config = DeployConfiguration {
-        allow_reboot: false,
-        ..create_deploy_config(DeployStrategy::Switch, 1)
-    };
-
-    let _results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
-    }
-    .unwrap();
-
-    // Verify hook was executed (environment variable merging is tested in unit tests)
-    let executed = hook_backend.get_executed_hooks();
-    assert_eq!(executed.len(), 1);
-    assert_eq!(executed[0].0, "test-host");
-    assert_eq!(executed[0].1, HookStage::PreDeploy);
-}
-
-// ============================================================================
-// Integration Tests: Full Pipeline with Hooks
-// ============================================================================
-
-#[tokio::test]
 async fn test_full_pipeline_all_hook_stages_execute_in_order() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-
-    use crate::backends::reboot::MockRebootBackend;
-    let reboot_backend = MockRebootBackend::new();
-
-    let observer = TestObserver::new();
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         name: "k8s-node-01".to_string(),
         fqdn: Some("k8s-node-01.cluster.local".to_string()),
@@ -785,33 +455,24 @@ async fn test_full_pipeline_all_hook_stages_execute_in_order() {
         ],
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     assert!(
         phase_result.hosts[0].rebooted,
         "Host should have rebooted due to reboot_policy=Always"
     );
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 5, "All 5 hooks should have executed");
 
     // Verify hooks executed in correct order
@@ -835,84 +496,48 @@ async fn test_full_pipeline_all_hook_stages_execute_in_order() {
 
 #[tokio::test]
 async fn test_pipeline_environment_variables_propagated_correctly() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-
-    use crate::backends::reboot::MockRebootBackend;
-    let reboot_backend = MockRebootBackend::new();
-
-    let observer = TestObserver::new();
-
-    // Use SystemHookBackend to actually execute commands and verify env vars
     use crate::backends::hook::SystemHookBackend;
-    let real_hook_backend = Arc::new(SystemHookBackend::new(
-        None,
-        crate::process::OutputMode::Capture,
-    ));
-
+    let real_hook_backend = SystemHookBackend::new(None, crate::process::OutputMode::Capture);
+    let mut check_env = HookConfig::test_fixture(
+        "check-env-vars",
+        HookStage::PreDeploy,
+        HookLocation::Local,
+        r#"test "$SNOW_HOSTNAME" = "web-server-01" && test "$SNOW_PHASE" = "staging" && test "$CUSTOM_VAR" = "custom_value""#,
+    );
+    check_env
+        .environment
+        .insert("CUSTOM_VAR".to_owned(), "custom_value".to_owned());
     let hosts = vec![HostMetadata {
         hooks: vec![
-            HookConfig::test_fixture(
-                "check-env-vars",
-                HookStage::PreDeploy,
-                HookLocation::Local,
-                "test -n \"$SNOW_HOSTNAME\" && test -n \"$SNOW_PHASE\" && test \"$SNOW_HOSTNAME\" = \"web-server-01\" && test \"$SNOW_PHASE\" = \"staging\"",
-            ),
+            check_env,
             HookConfig::test_fixture(
                 "check-store-path",
                 HookStage::PostDeploy,
                 HookLocation::Local,
-                "test -n \"$SNOW_STORE_PATH\" && echo \"$SNOW_STORE_PATH\" | grep -q '^/nix/store/'",
+                r#"test "$SNOW_STORE_PATH" = "/nix/store/mock-web-server-01""#,
             ),
         ],
         ..make_host_metadata("web-server-01", Some("staging"), RebootPolicy::Always)
     }];
 
-    // Create hook executor manually since we're using real backend
-    let mut hooks_by_host = std::collections::HashMap::new();
-    for host in &hosts {
-        hooks_by_host.insert(host.name.clone(), host.hooks.clone());
-    }
-    let hook_executor = crate::deploy::hooks::HookExecutor::new(real_hook_backend, hooks_by_host);
-
     let config = create_deploy_config(DeployStrategy::Switch, 1);
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        real_hook_backend: Some(Arc::new(real_hook_backend)),
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
     assert!(
-        results.all_succeeded(),
+        run.results.all_succeeded(),
         "All environment variables should be set correctly in hooks"
     );
 }
 
 #[tokio::test]
 async fn test_pipeline_hooks_execute_by_priority_order() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let mut hook1 = HookConfig::test_fixture(
         "third-priority",
         HookStage::PreDeploy,
@@ -952,30 +577,21 @@ async fn test_pipeline_hooks_execute_by_priority_order() {
         hooks: vec![hook1, hook2, hook3],
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = DeployConfiguration {
         allow_reboot: false,
         ..create_deploy_config(DeployStrategy::Switch, 1)
     };
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(executed_hooks.len(), 3);
 
     // Verify execution order matches priority (lower priority number = executes first)
@@ -995,19 +611,6 @@ async fn test_pipeline_hooks_execute_by_priority_order() {
 
 #[tokio::test]
 async fn test_post_reboot_hooks_not_executed_when_no_reboot_needed() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         name: "no-reboot-host".to_string(),
         fqdn: Some("no-reboot-host.local".to_string()),
@@ -1042,36 +645,27 @@ async fn test_post_reboot_hooks_not_executed_when_no_reboot_needed() {
         ],
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = DeployConfiguration {
         allow_reboot: false,
         ..create_deploy_config(DeployStrategy::Switch, 1)
     };
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let phase_result = &results.phases[0];
+    let phase_result = &run.results.phases[0];
     assert!(
         !phase_result.hosts[0].rebooted,
         "Host should not have rebooted with reboot_policy=Never"
     );
 
-    let executed_hooks = hook_backend.get_executed_hooks();
+    let executed_hooks = run.executed_hooks;
     assert_eq!(
         executed_hooks.len(),
         2,
@@ -1090,19 +684,6 @@ async fn test_post_reboot_hooks_not_executed_when_no_reboot_needed() {
 
 #[tokio::test]
 async fn test_hook_observer_callbacks_invoked_correctly() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-    let hook_backend = Arc::new(MockHookBackend::new());
-
     let hosts = vec![HostMetadata {
         name: "observer-test".to_string(),
         fqdn: Some("observer-test.local".to_string()),
@@ -1137,30 +718,21 @@ async fn test_hook_observer_callbacks_invoked_correctly() {
         ],
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = DeployConfiguration {
         allow_reboot: false,
         ..create_deploy_config(DeployStrategy::Switch, 1)
     };
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(results.all_succeeded());
+    assert!(run.results.all_succeeded());
 
-    let events = observer.get_events();
+    let events = run.events;
 
     // Verify hooks_start called for PreDeploy stage
     assert!(
@@ -1236,19 +808,7 @@ async fn test_hook_observer_callbacks_invoked_correctly() {
 
 #[tokio::test]
 async fn test_hook_observer_callbacks_on_failure() {
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::new();
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_backend = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = TestObserver::new();
-    let hook_backend =
-        Arc::new(MockHookBackend::new().with_local_failures(vec!["fail".to_string()]));
+    let hook_backend = MockHookBackend::new().with_local_failures(vec!["fail".to_string()]);
 
     let hosts = vec![HostMetadata {
         name: "fail-test".to_string(),
@@ -1270,30 +830,22 @@ async fn test_hook_observer_callbacks_on_failure() {
         )],
     }];
 
-    let hook_executor = make_hook_executor(hook_backend.clone(), &hosts);
-
     let config = DeployConfiguration {
         allow_reboot: false,
         ..create_deploy_config(DeployStrategy::Switch, 1)
     };
 
-    let results = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_backend,
-            &config,
-            &observer,
-            Some(&hook_executor),
-        );
-        deploy(&deploy_ctx, hosts).await
+    let run = DeployHarness {
+        config,
+        hook_backend: Arc::new(hook_backend),
+        ..DeployHarness::new()
     }
-    .unwrap();
+    .run(hosts)
+    .await;
 
-    assert!(!results.all_succeeded());
+    assert!(!run.results.all_succeeded());
 
-    let events = observer.get_events();
+    let events = run.events;
 
     // Verify hook_start was called
     assert!(
