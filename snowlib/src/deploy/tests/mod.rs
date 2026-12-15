@@ -4,7 +4,6 @@
 //! - planning_tests: Tests for create_deployment_plans and reboot policies
 //! - deploy_tests: Basic deploy() function tests
 //! - workflow_tests: Full workflow integration tests
-//! - profile_tests: Profile update tests
 //! - hook_tests: Hook integration tests
 //! - host_event_tests: Per-host events reported to observers
 //! - serial_group_tests: Hosts in a serial group deploying one at a time
@@ -15,7 +14,6 @@ mod deploy_tests;
 mod hook_tests;
 mod host_event_tests;
 mod planning_tests;
-mod profile_tests;
 mod serial_group_tests;
 mod stage_order_tests;
 mod unchanged_tests;

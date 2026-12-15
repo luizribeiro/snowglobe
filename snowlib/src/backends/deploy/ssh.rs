@@ -809,29 +809,34 @@ case "$*" in "systemctl show"*) printf %s '{show_output}' ;; esac"#
     }
 
     #[tokio::test]
-    async fn test_activate_falls_back_only_when_the_helper_is_missing() {
-        let (dir, deployer) = recording_deployer(1);
-
-        deployer
-            .activate(
-                &condor(),
-                &StorePath::new(CONDOR_SYSTEM.to_string()),
-                ActivationMode::Switch,
-                SystemType::NixOS,
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            logged_commands(&dir),
-            [
-                "command -v snowglobe-activate".to_string(),
-                format!(
+    async fn missing_helper_uses_the_profile_only_for_persistent_modes() {
+        for (mode, argument, update_profile) in [
+            (ActivationMode::Switch, "switch", true),
+            (ActivationMode::Boot, "boot", true),
+            (ActivationMode::Test, "test", false),
+            (ActivationMode::DryActivate, "dry-activate", false),
+        ] {
+            let (dir, deployer) = recording_deployer(1);
+            deployer
+                .activate(
+                    &condor(),
+                    &StorePath::new(CONDOR_SYSTEM.to_owned()),
+                    mode,
+                    SystemType::NixOS,
+                )
+                .await
+                .unwrap();
+            let mut expected = vec!["command -v snowglobe-activate".to_owned()];
+            if update_profile {
+                expected.push(format!(
                     "sudo nix-env --profile /nix/var/nix/profiles/system --set {CONDOR_SYSTEM}"
-                ),
-                format!("sudo {CONDOR_SYSTEM}/bin/switch-to-configuration switch"),
-            ]
-        );
+                ));
+            }
+            expected.push(format!(
+                "sudo {CONDOR_SYSTEM}/bin/switch-to-configuration {argument}"
+            ));
+            assert_eq!(logged_commands(&dir), expected, "{mode:?}");
+        }
     }
 
     const FALCON_SYSTEM: &str = "/nix/store/9w2k5r7p1m3d-darwin-system-26.05.7a1c2e4";

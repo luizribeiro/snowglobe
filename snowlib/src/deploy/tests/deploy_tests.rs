@@ -90,7 +90,7 @@ async fn test_failed_optional_host_lets_later_phases_run() {
 async fn test_unreachable_optional_host_leaves_its_serial_group_running() {
     let mut harness = DeployHarness::new();
     harness.deployer =
-        MockDeployBackend::new().with_failures(vec!["condor.example.com".to_string()]);
+        MockDeployBackend::new().with_copy_failures(vec!["condor.example.com".to_string()]);
     let in_group = |name: &str| HostMetadata {
         serial_group: Some("storage".to_string()),
         ..make_host_metadata(name, Some("p1"), RebootPolicy::Auto)
@@ -338,149 +338,26 @@ async fn test_deploy_with_partial_failure_in_phase() {
 }
 
 #[tokio::test]
-async fn test_deploy_error_message_includes_source() {
-    // Test that when deployment fails, the error message includes the full error chain
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer =
-        MockDeployBackend::new().with_activate_failures(vec!["fail.example.com".to_string()]);
+async fn test_activation_failure_preserves_the_cause() {
+    let mut harness = DeployHarness::new();
+    harness.deployer =
+        MockDeployBackend::new().with_activate_failures(vec!["bravo.example.com".into()]);
 
-    // Use a reboot detector that won't require reboots (empty config)
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_detector = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = crate::observer::NoopObserver;
-
-    let hosts = vec![make_host_metadata("fail", Some("p1"), RebootPolicy::Auto)];
-
-    let config = create_deploy_config(DeployStrategy::Switch, 1);
-
-    // When activation fails, deploy() returns Err
-    let result = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_detector,
-            &config,
-            &observer,
-            None,
-        );
-        deploy(&deploy_ctx, hosts).await
-    };
-
-    // Deploy should succeed but with failures captured
-    let results = result.expect("Deploy should succeed structurally");
-    assert!(!results.all_succeeded(), "Deploy should have failures");
-    assert_eq!(results.failure_count(), 1);
-
-    // Verify the error message includes the source error chain
-    let host_result = &results.phases[0].hosts[0];
-    assert!(!host_result.success);
-    let error_msg = host_result
-        .error_message
-        .as_ref()
-        .expect("Failed host should have error message");
-
-    assert!(
-        error_msg.contains("fail") || host_result.hostname.contains("fail"),
-        "Error should be associated with host 'fail'. Got hostname: {}, error: {}",
-        host_result.hostname,
-        error_msg
+    let run = harness
+        .run(vec![make_host_metadata(
+            "bravo",
+            Some("p1"),
+            RebootPolicy::Auto,
+        )])
+        .await;
+    let host = run.host("bravo");
+    assert_eq!(
+        host.failed_at_step,
+        Some(PipelineStep::Activate(ActivationMode::Switch))
     );
-    // The error message should indicate deployment/activation failure
-    assert!(
-        error_msg.contains("deploy")
-            || error_msg.contains("activation")
-            || error_msg.contains("Activation")
-            || error_msg.contains("failed"),
-        "Error message should indicate failure. Got: {}",
-        error_msg
-    );
-}
-
-#[tokio::test]
-async fn test_deploy_error_message_format_with_activation_failure() {
-    // Test the specific format of error messages with activation failures
-    use std::collections::HashMap;
-
-    let mut failures = HashMap::new();
-    failures.insert(
-        "test.example.com".to_string(),
-        crate::backends::deploy::FailureSpec {
-            phase: "activate".to_string(),
-            error: Some("systemd service failed to start".to_string()),
-        },
-    );
-
-    let fixture = crate::backends::deploy::DeploymentFixture {
-        name: "Test error formatting".to_string(),
-        description: None,
-        failures,
-        hosts: vec![],
-    };
-
-    let flake = Flake::test_context();
-    let nix_backend = MockNixBackend::new();
-    let deployer = MockDeployBackend::from_fixture(fixture);
-    let reboot_config = crate::backends::reboot::RebootDetectionConfig {
-        critical_services: vec![],
-        check_kernel: false,
-        check_initrd: false,
-        ..Default::default()
-    };
-    let reboot_detector = crate::backends::reboot::SystemRebootBackend::new(reboot_config);
-    let observer = crate::observer::NoopObserver;
-
-    let hosts = vec![make_host_metadata("test", Some("p1"), RebootPolicy::Auto)];
-
-    let config = create_deploy_config(DeployStrategy::Switch, 1);
-
-    // When activation fails, deploy() returns Err
-    let result = {
-        let deploy_ctx = DeployContext::new(
-            &flake,
-            &nix_backend,
-            &deployer,
-            &reboot_detector,
-            &config,
-            &observer,
-            None,
-        );
-        deploy(&deploy_ctx, hosts).await
-    };
-
-    // Deploy should succeed but with failures captured
-    let results = result.expect("Deploy should succeed structurally");
-    assert!(!results.all_succeeded(), "Deploy should have failures");
-    assert_eq!(results.failure_count(), 1);
-
-    // Verify the error message includes expected details
-    let host_result = &results.phases[0].hosts[0];
-    assert!(!host_result.success);
-    let error_msg = host_result
-        .error_message
-        .as_ref()
-        .expect("Failed host should have error message");
-
-    assert!(
-        error_msg.contains("test") || host_result.hostname.contains("test"),
-        "Error should be associated with host 'test'. Got hostname: {}, error: {}",
-        host_result.hostname,
-        error_msg
-    );
-    // Error message should indicate deployment failure
-    // (The exact message depends on mock backend implementation)
-    assert!(
-        error_msg.contains("deploy")
-            || error_msg.contains("failed")
-            || error_msg.contains("systemd"),
-        "Error message should indicate deployment failure. Got: {}",
-        error_msg
+    assert_eq!(
+        host.error_message.as_deref(),
+        Some("Mock: activation failed")
     );
 }
 

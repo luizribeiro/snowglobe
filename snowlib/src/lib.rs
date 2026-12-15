@@ -46,7 +46,7 @@ pub use reboot::RebootPolicy;
 pub use sudo::{Prompts, Sudo, SudoPrompt, SudoTerminal};
 
 #[cfg(feature = "test-utils")]
-pub use backends::deploy::{DeploymentFixture, HostFixture, MockDeployBackend, OperationFixture};
+pub use backends::deploy::MockDeployBackend;
 #[cfg(feature = "test-utils")]
 pub use backends::hook::MockHookBackend;
 #[cfg(feature = "test-utils")]

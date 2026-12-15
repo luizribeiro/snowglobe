@@ -211,43 +211,11 @@ fn ensure_hosts_exist(requested: &[String], all_hosts: &[snowlib::Host]) -> Resu
 mod tests {
     use super::*;
     use clap::Parser;
-    use snowlib::{DeploymentFixture, HostFixture, MockNixBackend, OperationFixture};
+    use snowlib::MockNixBackend;
 
     /// The mock backends never read it, but a Flake needs a flake.nix
     fn fixture_flake() -> Flake {
         Flake::new(Some(crate::test_utils::fixtures_dir().to_str().unwrap())).unwrap()
-    }
-
-    fn create_mock_backend_with_hosts(hosts: Vec<&str>) -> MockNixBackend {
-        let host_fixtures: Vec<HostFixture> = hosts
-            .iter()
-            .map(|name| HostFixture {
-                hostname: name.to_string(),
-                metadata: None,
-                build: None,
-                copy_closure: OperationFixture {
-                    success: true,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    duration_ms: 0,
-                },
-                activate: OperationFixture {
-                    success: true,
-                    stdout: String::new(),
-                    stderr: String::new(),
-                    duration_ms: 0,
-                },
-            })
-            .collect();
-
-        let fixture = DeploymentFixture {
-            name: "test".to_string(),
-            description: None,
-            failures: std::collections::HashMap::new(),
-            hosts: host_fixtures,
-        };
-
-        MockNixBackend::from_fixture(fixture)
     }
 
     #[derive(clap::Parser)]
@@ -376,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_selection_resolve_without_hosts_returns_all_hosts() {
-        let backend = create_mock_backend_with_hosts(vec!["hedgehog", "osprey"]);
+        let backend = MockNixBackend::new().with_hosts(&["hedgehog", "osprey"]);
         let flake = fixture_flake();
 
         let result = parse_selection(&[])
@@ -390,7 +358,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_selection_resolve_validates_explicit_hosts() {
-        let backend = create_mock_backend_with_hosts(vec!["hedgehog", "osprey"]);
+        let backend = MockNixBackend::new().with_hosts(&["hedgehog", "osprey"]);
         let flake = fixture_flake();
         let selection = parse_selection(&["hedgehog", "raven"]).unwrap();
 
@@ -402,7 +370,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_no_filter_no_explicit() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2", "host3"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2", "host3"]);
 
         let result = resolve_hosts(&flake, &backend, None, None).await.unwrap();
 
@@ -414,7 +382,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_with_explicit_empty_vec() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
 
         let result = resolve_hosts(&flake, &backend, None, Some(&[]))
             .await
@@ -427,7 +395,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_with_explicit_valid() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2", "host3"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2", "host3"]);
 
         let explicit = vec!["host1".to_string(), "host3".to_string()];
         let result = resolve_hosts(&flake, &backend, None, Some(&explicit))
@@ -442,7 +410,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_with_explicit_invalid() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
 
         let explicit = vec!["host1".to_string(), "nonexistent".to_string()];
         let result = resolve_hosts(&flake, &backend, None, Some(&explicit)).await;
@@ -453,7 +421,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_names_every_unknown_host() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["alpha", "bravo"]);
+        let backend = MockNixBackend::new().with_hosts(&["alpha", "bravo"]);
 
         let explicit = vec![
             "alpha".to_string(),
@@ -471,7 +439,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_lists_the_available_hosts_in_order() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["raven", "alpha", "plover", "bravo"]);
+        let backend = MockNixBackend::new().with_hosts(&["raven", "alpha", "plover", "bravo"]);
 
         let explicit = vec!["magpie".to_string(), "alpha".to_string()];
         for filter in [None, Some("c: true")] {
@@ -490,7 +458,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_intersection_with_filter_and_explicit() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2", "host3"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2", "host3"]);
 
         // In a real scenario, the filter would narrow down the hosts
         // For this test, the mock always returns all hosts regardless of filter
@@ -507,7 +475,7 @@ mod tests {
     #[tokio::test]
     async fn test_resolve_hosts_intersection_validates_host_existence() {
         let flake = fixture_flake();
-        let backend = create_mock_backend_with_hosts(vec!["host1", "host2"]);
+        let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
 
         let explicit = vec!["host1".to_string(), "nonexistent".to_string()];
         let result = resolve_hosts(&flake, &backend, Some("c: true"), Some(&explicit)).await;

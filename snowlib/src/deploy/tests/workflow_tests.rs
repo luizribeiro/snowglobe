@@ -1019,14 +1019,12 @@ async fn test_each_host_activates_as_its_own_system_type() {
 
     assert_eq!(run.results.success_count(), 2);
     assert_eq!(
-        harness
-            .deployer
-            .activated_system_types("falcon.example.com"),
-        [SystemType::Darwin]
+        harness.deployer.activations_for("falcon.example.com"),
+        [(ActivationMode::Switch, SystemType::Darwin)]
     );
     assert_eq!(
-        harness.deployer.activated_system_types("bravo.example.com"),
-        [SystemType::NixOS]
+        harness.deployer.activations_for("bravo.example.com"),
+        [(ActivationMode::Boot, SystemType::NixOS)]
     );
 }
 
@@ -1071,4 +1069,41 @@ async fn test_each_host_gets_its_closure_copied_once() {
     assert_eq!(run.results.success_count(), 2);
     assert_eq!(harness.deployer.copy_count("bravo.example.com"), 1);
     assert_eq!(harness.deployer.copy_count("raven.example.com"), 1);
+}
+
+#[tokio::test]
+async fn each_host_activates_once_in_the_requested_mode() {
+    for (strategy, mode) in [
+        (DeployStrategy::Switch, ActivationMode::Switch),
+        (DeployStrategy::Boot, ActivationMode::Boot),
+        (DeployStrategy::Test, ActivationMode::Test),
+        (DeployStrategy::DryRun, ActivationMode::DryActivate),
+    ] {
+        let harness = DeployHarness {
+            config: create_deploy_config(strategy, 3),
+            ..DeployHarness::new()
+        };
+        let names = ["atlas", "bravo", "cactus"];
+        let hosts = names
+            .iter()
+            .map(|name| make_host_metadata(name, None, RebootPolicy::Auto))
+            .collect();
+        let run = harness.run(hosts).await;
+        assert!(run.results.all_succeeded());
+        assert_eq!(run.results.success_count(), names.len());
+        for name in names {
+            assert_eq!(
+                run.host(name).activation_mode,
+                Some(mode),
+                "{strategy:?} on {name}"
+            );
+            assert_eq!(
+                harness
+                    .deployer
+                    .activations_for(&format!("{name}.example.com")),
+                [(mode, SystemType::NixOS)],
+                "{strategy:?} on {name}"
+            );
+        }
+    }
 }
