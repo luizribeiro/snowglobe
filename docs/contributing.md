@@ -44,7 +44,7 @@ Most of the deployment logic is tested here. Nix, SSH deploys, reboots and hooks
 
 ### CLI tests
 
-[`snow/tests/`](https://github.com/luizribeiro/snowglobe/tree/main/snow/tests) runs the real `snow` binary with `assert_cmd`. Debug builds accept a hidden fixture option that replaces Nix and SSH with scripted deploy scenarios, so these tests check argument parsing, output and exit codes end to end.
+[`snow/tests/`](https://github.com/luizribeiro/snowglobe/tree/main/snow/tests) runs the real `snow` binary with `assert_cmd`. Deployment tests give the child process a private `PATH` containing only the executable scripts in `snow/tests/fixtures/bin/`. Each test keeps its state in a separate temporary directory. They exercise the same command construction, output handling and exit codes in debug and release builds. The parent process keeps its normal `PATH`.
 
 ### Nix module tests
 

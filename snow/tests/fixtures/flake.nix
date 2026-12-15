@@ -1,5 +1,5 @@
 {
-  description = "Test flake for snow CLI and mock testing";
+  description = "Test flake for the snow CLI";
 
   outputs = { self, ... }: {
     nixosConfigurations = {
@@ -12,7 +12,6 @@
           networking.domain = "example.com";
           nixpkgs.hostPlatform = "x86_64-linux";
 
-          # For mock testing
           snowglobe.deploy.phase = "production";
           snowglobe.deploy.tags = [ "web" "frontend" ];
         };
@@ -27,7 +26,6 @@
           networking.domain = "example.com";
           nixpkgs.hostPlatform = "aarch64-linux";
 
-          # For mock testing
           snowglobe.deploy.phase = "production";
           snowglobe.deploy.tags = [ "database" ];
         };
@@ -42,7 +40,6 @@
           networking.domain = "";
           nixpkgs.hostPlatform = "x86_64-linux";
 
-          # For mock testing
           snowglobe.deploy.phase = "staging";
           snowglobe.deploy.tags = [ "web" "backend" ];
         };
@@ -57,7 +54,6 @@
           networking.domain = "local";
           nixpkgs.hostPlatform = "aarch64-linux";
 
-          # For mock testing
           snowglobe.deploy.phase = "dev";
           snowglobe.deploy.tags = [ "test" ];
         };

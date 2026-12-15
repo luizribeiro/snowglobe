@@ -332,102 +332,131 @@ fn test_deploy_invalid_tag_name() {
         .stderr(predicate::str::contains("only ASCII alphanumeric"));
 }
 
-// --mock-fixture only exists in debug builds
-#[cfg(debug_assertions)]
-#[test]
-fn test_mock_deploy_keeps_stdout_for_the_report() {
-    snow_cmd()
-        .args(["deploy", "--switch", "--mock-fixture"])
-        .arg(fixtures_dir().join("deploy_scenarios/build_failure.json"))
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("Using the mock deployer from"))
-        .stderr(predicate::str::contains(
-            "building '/nix/store/...-nuthatch.drv'",
-        ))
-        .stderr(predicate::str::contains("copying "))
-        .stdout(predicate::str::contains("Deploying 4 hosts"))
-        .stdout(predicate::str::contains("copying ").not())
-        .stdout(predicate::str::contains("activation").not())
-        .stdout(predicate::str::contains("mock deployer").not())
-        .stdout(predicate::str::contains("building '/nix/store").not())
-        .stdout(predicate::str::contains("Building ").not());
+// Keep PATH private to the child, with no fallback to real nix or ssh.
+fn fixture_command(dir: &std::path::Path) -> std::process::Command {
+    let path = std::env::join_paths([fixtures_dir().join("bin")]).unwrap();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_snow"));
+    cmd.env("PATH", path)
+        .env("TMPDIR", std::path::absolute(dir).unwrap())
+        .env("CLICOLOR_FORCE", "0")
+        .env("RUST_LOG", "snow=info,snowlib=info")
+        .env_remove("SSH_AUTH_SOCK")
+        .env_remove("NIX_SSHOPTS")
+        .arg("-f")
+        .arg(fixtures_dir());
+    cmd
 }
 
-#[cfg(debug_assertions)]
+fn deploy_command(dir: &std::path::Path) -> std::process::Command {
+    let mut cmd = fixture_command(dir);
+    cmd.args(["deploy", "--switch", "--user", "deploy"]);
+    cmd
+}
+
 #[test]
-fn test_deploy_without_a_terminal_logs_each_step_to_stderr() {
-    snow_cmd()
-        .env("RUST_LOG", "snowlib=info")
-        .args(["deploy", "--switch", "--quiet", "--mock-fixture"])
-        .arg(fixtures_dir().join("deploy_scenarios/build_failure.json"))
+fn build_finishes_the_queue_after_a_failure_with_concurrency_one() {
+    let dir = tempfile::tempdir().unwrap();
+    Command::from_std(fixture_command(dir.path()))
+        .args(["build", "--concurrency", "1", "--quiet"])
         .assert()
-        .failure()
+        .code(1)
+        .stdout(predicate::str::contains("hedgehog: "))
+        .stdout(predicate::str::contains(
+            "nuthatch /nix/store/test-nuthatch",
+        ))
+        .stdout(predicate::str::contains("1/2 built, 1 failed"));
+}
+
+const OVERVIEW: &str = "Deploying 2 hosts in 1 phase:\n  production  hedgehog, nuthatch";
+
+#[test]
+fn test_deploy_keeps_stdout_for_the_report() {
+    let dir = tempfile::tempdir().unwrap();
+    Command::from_std(deploy_command(dir.path()))
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("nuthatch (switch)"))
+        .stderr(predicate::str::contains("building nuthatch.drv"))
+        .stderr(predicate::str::contains("copying nuthatch"))
+        .stderr(predicate::str::contains("activation complete"))
+        .stdout(predicate::str::contains(OVERVIEW))
+        .stdout(predicate::str::contains("Building ").not())
+        .stdout(predicate::str::contains("copying nuthatch").not())
+        .stdout(predicate::str::contains("activation complete").not())
+        .stdout(predicate::str::contains("building nuthatch.drv").not());
+    assert!(dir.path().join("switched").exists());
+    assert!(!dir.path().join("unexpected").exists());
+}
+
+#[test]
+fn test_quiet_deploy_logs_steps_without_subprocess_output() {
+    let dir = tempfile::tempdir().unwrap();
+    Command::from_std(deploy_command(dir.path()))
+        .arg("--quiet")
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("nuthatch (switch)"))
+        .stdout(predicate::str::contains(OVERVIEW))
         .stderr(predicate::str::contains("nuthatch: build started"))
         .stderr(predicate::str::contains("nuthatch: build finished in "))
         .stderr(predicate::str::contains("hedgehog: failed at build: "))
-        .stdout(predicate::str::contains(
-            "in 1 phase:\n  production  hedgehog",
-        ));
+        .stderr(predicate::str::contains("building nuthatch.drv").not())
+        .stderr(predicate::str::contains("copying nuthatch").not())
+        .stderr(predicate::str::contains("activation complete").not());
+    assert!(dir.path().join("switched").exists());
+    assert!(!dir.path().join("unexpected").exists());
 }
 
-/// Runs `snow deploy` without a terminal until it waits on a fixture that
-/// never arrives, then sends it SIGINT; returns its exit status and the
-/// stderr it wrote after the signal
-#[cfg(debug_assertions)]
-fn interrupt_waiting_deploy() -> (Option<i32>, String) {
-    use std::io::{BufRead, BufReader, Read};
-    use std::process::{Command, Stdio};
+#[test]
+fn test_copy_failure_reports_stderr_and_stops_before_activation() {
+    for flags in [&[][..], &["--quiet"]] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("refuse-copy"), "").unwrap();
+        Command::from_std(deploy_command(dir.path()))
+            .args(flags)
+            .assert()
+            .code(1)
+            .stdout(predicate::str::contains("nuthatch at copy"))
+            .stdout(predicate::str::contains("copy refused"));
+        assert!(!dir.path().join("probed").exists());
+        assert!(!dir.path().join("switched").exists());
+    }
+}
+
+#[test]
+fn test_interrupt_during_discovery_exits_130_with_only_interrupted() {
+    use nix::sys::signal::{kill, Signal};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
 
     let dir = tempfile::tempdir().unwrap();
-    let fixture = dir.path().join("fixture.json");
-    assert!(Command::new("mkfifo")
-        .arg(&fixture)
-        .status()
-        .unwrap()
-        .success());
-    let mut snow = Command::new(env!("CARGO_BIN_EXE_snow"))
-        .env("RUST_LOG", "snow=info")
-        .arg("-f")
-        .arg(fixtures_dir())
-        .args(["deploy", "--mock-fixture"])
-        .arg(&fixture)
-        .stdin(Stdio::null())
+    std::fs::write(dir.path().join("wait"), "").unwrap();
+    let mut snow = deploy_command(dir.path())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut stderr = BufReader::new(snow.stderr.take().unwrap());
-    let mut line = String::new();
-    while !line.contains("Using the mock deployer") {
-        line.clear();
-        assert_ne!(stderr.read_line(&mut line).unwrap(), 0, "snow never waited");
+    // The stub blocks on this pipe until snow exits. Closing it also frees the stub on panic.
+    let input = snow.stdin.take().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dir.path().join("ready").exists() {
+        assert!(
+            snow.try_wait().unwrap().is_none(),
+            "snow exited before eval"
+        );
+        assert!(Instant::now() < deadline, "snow never started eval");
+        std::thread::sleep(Duration::from_millis(10));
     }
-
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(snow.id() as i32),
-        nix::sys::signal::Signal::SIGINT,
-    )
-    .unwrap();
-    let mut after = String::new();
-    stderr.read_to_string(&mut after).unwrap();
-    (snow.wait().unwrap().code(), after)
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn test_deploy_without_a_terminal_exits_on_ctrl_c_with_the_shell_status() {
-    let (status, _) = interrupt_waiting_deploy();
-
-    assert_eq!(status, Some(130));
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn test_deploy_interrupted_before_touching_a_host_says_only_interrupted() {
-    let (_, stderr) = interrupt_waiting_deploy();
-
-    assert_eq!(stderr, "Interrupted.\n\n");
+    kill(nix::unistd::Pid::from_raw(snow.id() as i32), Signal::SIGINT).unwrap();
+    while snow.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "snow ignored SIGINT");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(input);
+    let output = snow.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(130));
+    assert_eq!(output.stderr, b"Interrupted.\n\n");
 }
 
 #[test]

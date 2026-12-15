@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+case "$1 $2" in
+  "eval .#nixosConfigurations")
+    if [ -f "$TMPDIR/wait" ]; then
+      : > "$TMPDIR/ready"
+      read -r _ || exit 0
+    fi
+    echo '["hedgehog","nuthatch"]' ;;
+  "eval .#darwinConfigurations") echo '[]' ;;
+  "eval .#nixosConfigurations."*)
+    printf '{"hostName":"%s","phase":"production","tags":[],"rebootPolicy":"auto","sshPort":2222}\n' "${2##*.}" ;;
+  "build .#nixosConfigurations.hedgehog.config.system.build.toplevel")
+    : > "$TMPDIR/hedgehog"
+    echo "builder failed for hedgehog" >&2
+    exit 1 ;;
+  "build .#nixosConfigurations.nuthatch.config.system.build.toplevel")
+    case "$3 $4" in
+      "--out-link $TMPDIR"/snow-deploy-*/nuthatch-system) [ "$5" = --print-out-paths ] ;;
+      "--no-link --print-out-paths") [ -f "$TMPDIR/hedgehog" ] ;;
+      *) exit 90 ;;
+    esac
+    echo "building nuthatch.drv" >&2
+    echo /nix/store/test-nuthatch ;;
+  "copy --to")
+    [ -f "$TMPDIR/checked" ] || exit 89
+    [ "$3" = ssh://deploy@nuthatch ] && [ "$4" = /nix/store/test-nuthatch ] || exit 91
+    case " $NIX_SSHOPTS " in *" -p 2222 "*) ;; *) exit 92 ;; esac
+    echo "copying nuthatch" >&2
+    if [ -f "$TMPDIR/refuse-copy" ]; then echo "copy refused" >&2; exit 1; fi ;;
+  *) echo "unexpected nix $*" >&2; exit 93 ;;
+esac

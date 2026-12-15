@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+case " $* " in *" -p 2222 -- deploy@nuthatch "*) ;; *) exit 94 ;; esac
+while [ "$1" != "--" ]; do shift; done
+shift 2
+case "$*" in
+  "readlink -f /run/current-system /nix/var/nix/profiles/system")
+    : > "$TMPDIR/checked"
+    printf '/nix/store/old\n/nix/store/old\n' ;;
+  "["*"/run/booted-system/"*| "command -v snowglobe-activate"| "systemctl show "*) ;;
+  "sudo snowglobe-activate /nix/store/test-nuthatch dry-activate") : > "$TMPDIR/probed" ;;
+  "sudo snowglobe-activate /nix/store/test-nuthatch switch")
+    [ -f "$TMPDIR/probed" ]
+    echo "activation complete" >&2
+    : > "$TMPDIR/switched" ;;
+  *) echo "unexpected ssh $*" > "$TMPDIR/unexpected"; exit 95 ;;
+esac
