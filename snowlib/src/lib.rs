@@ -38,7 +38,7 @@ pub use deploy::{
 };
 pub use error::Result;
 pub use hooks::{HookConfig, HookLocation, HookStage};
-pub use host::{get_hostname, Host, HostMetadata};
+pub use host::{get_hostname, HostMetadata};
 pub use nix::{ActivationMode, Flake, StorePath, SystemType};
 pub use observer::{DeployObserver, HostEvent, LogObserver};
 pub use process::OutputMode;

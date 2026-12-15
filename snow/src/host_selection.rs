@@ -61,7 +61,7 @@ impl HostSelectionArgs {
             flake,
             nix_backend,
             self.filter_expression()?.as_deref(),
-            Some(&self.hosts),
+            &self.hosts,
         )
         .await
     }
@@ -74,7 +74,7 @@ impl HostSelectionArgs {
         nix_backend: &dyn NixBackend,
     ) -> Result<Vec<String>> {
         if self.selects_nothing() {
-            resolve_hosts(flake, nix_backend, None, None).await
+            resolve_hosts(flake, nix_backend, None, &[]).await
         } else {
             self.resolve(flake, nix_backend).await
         }
@@ -110,87 +110,34 @@ fn excluding_never_phase(filter: Option<&str>) -> String {
     }
 }
 
-/// Resolves the final list of hosts to operate on, combining filtering and explicit selection.
-///
-/// When both filter and explicit hosts are provided, returns the intersection (hosts that
-/// are both in the explicit list AND match the filter). This allows you to specify a broad
-/// set of hosts and then narrow them with a filter.
-///
-/// # Arguments
-/// * `flake` - The flake to query
-/// * `nix_backend` - Backend for Nix operations
-/// * `filter_expr` - Optional Nix expression to filter hosts
-/// * `explicit_hosts` - Optional list of specific hosts to select
-///
-/// # Examples
-///
-/// ```ignore
-/// // Get all hosts matching a filter
-/// let hosts = resolve_hosts(&flake, backend, Some("c: c.services.nginx.enable"), None).await?;
-///
-/// // Get specific hosts (validates they exist)
-/// let hosts = resolve_hosts(&flake, backend, None, Some(&["web1", "web2"])).await?;
-///
-/// // Get intersection: hosts in explicit list that also match the filter
-/// // - If web1 has nginx but db1 doesn't: returns ["web1"]
-/// // - If neither has nginx: returns []
-/// // - If web1 doesn't exist: returns Err (validation before intersection)
-/// let hosts = resolve_hosts(&flake, backend, Some("c: c.services.nginx.enable"), Some(&["web1", "db1"])).await?;
-/// ```
-pub async fn resolve_hosts(
+async fn resolve_hosts(
     flake: &Flake,
     nix_backend: &dyn NixBackend,
     filter_expr: Option<&str>,
-    explicit_hosts: Option<&[String]>,
+    requested: &[String],
 ) -> Result<Vec<String>> {
-    match (filter_expr, explicit_hosts) {
-        // Note: Empty vec treated as None to allow passing args.hosts.as_slice() directly
-
-        // No filter, no explicit hosts: return all hosts
-        (None, None) | (None, Some(&[])) => {
-            let all_hosts = nix_backend.list_all_hosts(flake, None).await?;
-            Ok(all_hosts.iter().map(|h| h.name.clone()).collect())
-        }
-
-        // Filter only: return all hosts matching filter
-        (Some(filter), None) | (Some(filter), Some(&[])) => {
-            let filtered_hosts = nix_backend.list_all_hosts(flake, Some(filter)).await?;
-            Ok(filtered_hosts.iter().map(|h| h.name.clone()).collect())
-        }
-
-        // Explicit hosts only: validate they exist, return them
-        (None, Some(requested)) => {
-            let all_hosts = nix_backend.list_all_hosts(flake, None).await?;
-            ensure_hosts_exist(requested, &all_hosts)?;
-            Ok(requested.to_vec())
-        }
-
-        // Both filter and explicit hosts: return intersection
-        (Some(filter), Some(requested)) => {
-            // Two list_all_hosts calls for clear error messages:
-            // - With filter: determines which hosts match (for intersection)
-            // - Without filter: validates explicit hosts exist (better errors on typos)
-            // Could optimize to one call but would complicate validation logic
-            let filtered_hosts = nix_backend.list_all_hosts(flake, Some(filter)).await?;
-            let all_hosts = nix_backend.list_all_hosts(flake, None).await?;
-
-            ensure_hosts_exist(requested, &all_hosts)?;
-
-            let filtered_set: HashSet<String> =
-                filtered_hosts.iter().map(|h| h.name.clone()).collect();
-
-            // Return intersection: explicit hosts that also match the filter
-            Ok(requested
-                .iter()
-                .filter(|h| filtered_set.contains(*h))
-                .cloned()
-                .collect())
-        }
+    let matching = nix_backend.list_all_hosts(flake, filter_expr).await?;
+    if requested.is_empty() {
+        return Ok(matching);
     }
+    if filter_expr.is_none() {
+        ensure_hosts_exist(requested, &matching)?;
+        return Ok(requested.to_vec());
+    }
+
+    // Name typos are errors even when the filter would exclude those hosts.
+    let all = nix_backend.list_all_hosts(flake, None).await?;
+    ensure_hosts_exist(requested, &all)?;
+    let matching: HashSet<_> = matching.into_iter().collect();
+    Ok(requested
+        .iter()
+        .filter(|name| matching.contains(*name))
+        .cloned()
+        .collect())
 }
 
-fn ensure_hosts_exist(requested: &[String], all_hosts: &[snowlib::Host]) -> Result<()> {
-    let available: BTreeSet<&str> = all_hosts.iter().map(|h| h.name.as_str()).collect();
+fn ensure_hosts_exist(requested: &[String], all_hosts: &[String]) -> Result<()> {
+    let available: BTreeSet<&str> = all_hosts.iter().map(String::as_str).collect();
     let invalid_hosts: Vec<String> = requested
         .iter()
         .filter(|h| !available.contains(h.as_str()))
@@ -352,8 +299,7 @@ mod tests {
             .resolve(&flake, &backend)
             .await;
 
-        let hosts: HashSet<String> = result.unwrap().into_iter().collect();
-        assert_eq!(hosts, HashSet::from(["hedgehog".into(), "osprey".into()]));
+        assert_eq!(result.unwrap(), ["hedgehog", "osprey"]);
     }
 
     #[tokio::test]
@@ -368,37 +314,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_resolve_hosts_no_filter_no_explicit() {
-        let flake = fixture_flake();
-        let backend = MockNixBackend::new().with_hosts(&["host1", "host2", "host3"]);
-
-        let result = resolve_hosts(&flake, &backend, None, None).await.unwrap();
-
-        assert!(result.contains(&"host1".to_string()));
-        assert!(result.contains(&"host2".to_string()));
-        assert!(result.contains(&"host3".to_string()));
-    }
-
-    #[tokio::test]
-    async fn test_resolve_hosts_with_explicit_empty_vec() {
-        let flake = fixture_flake();
-        let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
-
-        let result = resolve_hosts(&flake, &backend, None, Some(&[]))
-            .await
-            .unwrap();
-
-        assert!(result.contains(&"host1".to_string()));
-        assert!(result.contains(&"host2".to_string()));
-    }
-
-    #[tokio::test]
     async fn test_resolve_hosts_with_explicit_valid() {
         let flake = fixture_flake();
         let backend = MockNixBackend::new().with_hosts(&["host1", "host2", "host3"]);
 
         let explicit = vec!["host1".to_string(), "host3".to_string()];
-        let result = resolve_hosts(&flake, &backend, None, Some(&explicit))
+        let result = resolve_hosts(&flake, &backend, None, &explicit)
             .await
             .unwrap();
 
@@ -413,7 +334,7 @@ mod tests {
         let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
 
         let explicit = vec!["host1".to_string(), "nonexistent".to_string()];
-        let result = resolve_hosts(&flake, &backend, None, Some(&explicit)).await;
+        let result = resolve_hosts(&flake, &backend, None, &explicit).await;
 
         assert_eq!(result.unwrap_err().to_string(), "Unknown host: nonexistent");
     }
@@ -428,7 +349,7 @@ mod tests {
             "magpie".to_string(),
             "plover".to_string(),
         ];
-        let result = resolve_hosts(&flake, &backend, None, Some(&explicit)).await;
+        let result = resolve_hosts(&flake, &backend, None, &explicit).await;
 
         assert_eq!(
             result.unwrap_err().to_string(),
@@ -443,7 +364,7 @@ mod tests {
 
         let explicit = vec!["magpie".to_string(), "alpha".to_string()];
         for filter in [None, Some("c: true")] {
-            let err = resolve_hosts(&flake, &backend, filter, Some(&explicit))
+            let err = resolve_hosts(&flake, &backend, filter, &explicit)
                 .await
                 .unwrap_err();
 
@@ -464,7 +385,7 @@ mod tests {
         // For this test, the mock always returns all hosts regardless of filter
         // So we can only test that explicit hosts are validated for existence
         let explicit = vec!["host1".to_string(), "host2".to_string()];
-        let result = resolve_hosts(&flake, &backend, Some("c: true"), Some(&explicit)).await;
+        let result = resolve_hosts(&flake, &backend, Some("c: true"), &explicit).await;
 
         assert!(result.is_ok());
         let hosts = result.unwrap();
@@ -478,7 +399,7 @@ mod tests {
         let backend = MockNixBackend::new().with_hosts(&["host1", "host2"]);
 
         let explicit = vec!["host1".to_string(), "nonexistent".to_string()];
-        let result = resolve_hosts(&flake, &backend, Some("c: true"), Some(&explicit)).await;
+        let result = resolve_hosts(&flake, &backend, Some("c: true"), &explicit).await;
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();

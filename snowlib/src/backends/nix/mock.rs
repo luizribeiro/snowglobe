@@ -1,6 +1,6 @@
 use super::NixBackend;
 use crate::error::{NixError, Result};
-use crate::host::{Host, HostMetadata};
+use crate::host::HostMetadata;
 use crate::nix::{Flake, StorePath, SystemType};
 use crate::process::OutputMode;
 use crate::reboot::RebootPolicy;
@@ -43,13 +43,9 @@ impl NixBackend for MockNixBackend {
         _: &Flake,
         system_type: SystemType,
         _: Option<&str>,
-    ) -> Result<Vec<Host>> {
+    ) -> Result<Vec<String>> {
         Ok(match system_type {
-            SystemType::NixOS => self
-                .hosts
-                .iter()
-                .map(|name| Host { name: name.clone() })
-                .collect(),
+            SystemType::NixOS => self.hosts.clone(),
             SystemType::Darwin => Vec::new(),
         })
     }

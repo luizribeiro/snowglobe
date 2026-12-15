@@ -3,13 +3,6 @@ use crate::error::DeployError;
 use crate::hooks::HookConfig;
 use crate::nix::SystemType;
 use crate::reboot::RebootPolicy;
-use serde::Deserialize;
-
-/// A host from the flake (either NixOS or Darwin)
-#[derive(Debug, Clone, Deserialize)]
-pub struct Host {
-    pub name: String,
-}
 
 /// Metadata about a host for deployment
 #[derive(Debug, Clone)]

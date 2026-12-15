@@ -3,7 +3,7 @@ use async_trait::async_trait;
 
 use crate::error::Result;
 use crate::hooks::{HookConfig, HookLocation, HookStage};
-use crate::host::{Host, HostMetadata};
+use crate::host::HostMetadata;
 use crate::nix::{Flake, NixCommand, StorePath, SystemType};
 use crate::process::OutputMode;
 use crate::reboot::RebootPolicy;
@@ -84,7 +84,7 @@ impl NixBackend for SystemNixBackend {
         flake: &Flake,
         system_type: SystemType,
         filter_expr: Option<&str>,
-    ) -> Result<Vec<Host>> {
+    ) -> Result<Vec<String>> {
         let apply_arg = if let Some(expr) = filter_expr {
             format!(
                 r#"configs:

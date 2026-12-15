@@ -14,6 +14,8 @@ options.
 - The `snow` CLI now runs the same deployment code in debug and release builds.
   Deployment tests supply fake `nix` and `ssh` commands. The hidden
   `--mock-fixture` option has been removed.
+- In `snowlib`, Nix host listings return names as `String` values. The
+  `Host` wrapper has been removed. Mocks are available to consumers through `test-utils`.
 
 ## [0.1.0] - YYYY-MM-DD
 

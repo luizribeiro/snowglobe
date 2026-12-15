@@ -11,7 +11,7 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use std::collections::HashSet;
 
 use crate::error::{NixError, Result};
-use crate::host::{Host, HostMetadata};
+use crate::host::HostMetadata;
 use crate::nix::{Flake, StorePath, SystemType};
 use crate::process::OutputMode;
 
@@ -20,16 +20,14 @@ use crate::process::OutputMode;
 const METADATA_EVALS_AT_ONCE: usize = 8;
 
 /// Parse hostnames from nix JSON output
-pub(crate) fn parse_hostnames(json: &[u8]) -> Result<Vec<Host>> {
-    let hostnames: Vec<String> =
-        serde_json::from_slice(json).map_err(|e| NixError::OutputParseFailed {
+pub(crate) fn parse_hostnames(json: &[u8]) -> Result<Vec<String>> {
+    serde_json::from_slice(json).map_err(|source| {
+        NixError::OutputParseFailed {
             output: String::from_utf8_lossy(json).to_string(),
-            source: e,
-        })?;
-
-    let hosts = hostnames.into_iter().map(|name| Host { name }).collect();
-
-    Ok(hosts)
+            source,
+        }
+        .into()
+    })
 }
 
 /// Trait for Nix backend operations (evaluation, building)
@@ -46,14 +44,18 @@ pub trait NixBackend: Send + Sync {
         flake: &Flake,
         system_type: SystemType,
         filter_expr: Option<&str>,
-    ) -> Result<Vec<Host>>;
+    ) -> Result<Vec<String>>;
 
     /// List all configurations from both nixosConfigurations and darwinConfigurations
     ///
     /// Tries both configuration types and combines the results. If one type doesn't exist,
     /// ignores it and returns hosts from the other type. However, actual errors (like invalid
     /// filter syntax) are propagated.
-    async fn list_all_hosts(&self, flake: &Flake, filter_expr: Option<&str>) -> Result<Vec<Host>> {
+    async fn list_all_hosts(
+        &self,
+        flake: &Flake,
+        filter_expr: Option<&str>,
+    ) -> Result<Vec<String>> {
         let nixos_hosts = self
             .list_hosts_if_present(flake, SystemType::NixOS, filter_expr)
             .await?;
@@ -81,7 +83,7 @@ pub trait NixBackend: Send + Sync {
         flake: &Flake,
         system_type: SystemType,
         filter_expr: Option<&str>,
-    ) -> Result<Option<Vec<Host>>> {
+    ) -> Result<Option<Vec<String>>> {
         match self.list_hosts(flake, system_type, filter_expr).await {
             Ok(hosts) => Ok(Some(hosts)),
             Err(e) if e.to_string().contains("does not provide attribute") => Ok(None),
@@ -101,7 +103,6 @@ pub trait NixBackend: Send + Sync {
             .await?
             .unwrap_or_default()
             .into_iter()
-            .map(|host| host.name)
             .collect();
 
         // Built eagerly: a closure inside stream::map trips async-trait's
@@ -178,7 +179,7 @@ mod tests {
             _flake: &Flake,
             system_type: SystemType,
             _filter_expr: Option<&str>,
-        ) -> Result<Vec<Host>> {
+        ) -> Result<Vec<String>> {
             if self.listing_fails {
                 return Err(NixError::EvalFailed {
                     stderr: "error: undefined variable 'pkgz'".to_string(),
@@ -191,14 +192,7 @@ mod tests {
             };
             hosts
                 .as_ref()
-                .map(|names| {
-                    names
-                        .iter()
-                        .map(|n| Host {
-                            name: n.to_string(),
-                        })
-                        .collect()
-                })
+                .map(|names| names.iter().map(|name| name.to_string()).collect())
                 .ok_or_else(|| missing_attr(system_type))
         }
 
@@ -408,13 +402,12 @@ mod tests {
         };
         let flake = Flake::test_context();
 
-        let names_of = |hosts: Vec<Host>| hosts.into_iter().map(|h| h.name).collect::<Vec<_>>();
         assert_eq!(
-            names_of(both.list_all_hosts(&flake, None).await.unwrap()),
+            both.list_all_hosts(&flake, None).await.unwrap(),
             ["pomegranates", "falcon"]
         );
         assert_eq!(
-            names_of(darwin_only.list_all_hosts(&flake, None).await.unwrap()),
+            darwin_only.list_all_hosts(&flake, None).await.unwrap(),
             ["falcon"]
         );
         assert!(matches!(
@@ -430,10 +423,7 @@ mod tests {
         let json = br#"["host1", "host2", "host3"]"#;
         let hosts = parse_hostnames(json).unwrap();
 
-        assert_eq!(hosts.len(), 3);
-        assert_eq!(hosts[0].name, "host1");
-        assert_eq!(hosts[1].name, "host2");
-        assert_eq!(hosts[2].name, "host3");
+        assert_eq!(hosts, ["host1", "host2", "host3"]);
     }
 
     #[test]
