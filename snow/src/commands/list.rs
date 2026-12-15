@@ -2,8 +2,8 @@ use crate::host_selection::HostSelectionArgs;
 use clap::Args;
 use serde::Serialize;
 use snowlib::{Flake, HostMetadata, NixBackend, RebootPolicy, Result};
+use tabled::builder::Builder;
 use tabled::settings::{Padding, Style};
-use tabled::{Table, Tabled};
 
 /// List the hosts in nixosConfigurations and darwinConfigurations, with their phase and tags
 #[derive(Debug, Args)]
@@ -66,26 +66,23 @@ fn to_json(hosts: &[HostMetadata]) -> Result<String> {
         .map_err(|source| snowlib::error::IoError::JsonSerialize { source }.into())
 }
 
-#[derive(Tabled)]
-#[tabled(rename_all = "UPPERCASE")]
-struct HostRow<'a> {
-    host: &'a str,
-    phase: &'a str,
-    tags: String,
-}
-
 /// Empty cells show as "-", so each row keeps one word per column
 fn table(hosts: &[HostMetadata]) -> String {
-    let rows = hosts.iter().map(|host| HostRow {
-        host: &host.name,
-        phase: host.phase.as_deref().unwrap_or("-"),
-        tags: if host.tags.is_empty() {
+    let mut rows = Builder::new();
+    rows.push_record(["HOST", "PHASE", "TAGS"]);
+    for host in hosts {
+        let tags = if host.tags.is_empty() {
             "-".to_string()
         } else {
             host.tags.join(",")
-        },
-    });
-    Table::new(rows)
+        };
+        rows.push_record([
+            host.name.as_str(),
+            host.phase.as_deref().unwrap_or("-"),
+            &tags,
+        ]);
+    }
+    rows.build()
         .with(Style::blank())
         .with(Padding::new(0, 2, 0, 0))
         .to_string()
