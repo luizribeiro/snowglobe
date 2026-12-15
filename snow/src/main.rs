@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
-mod backend_factory;
 mod commands;
 mod cursor;
 mod fatal;

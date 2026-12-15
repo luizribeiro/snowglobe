@@ -11,7 +11,7 @@ pub(super) use host_line::HostLine;
 pub(super) use summary::{failed_host, success_line};
 
 use clap::Args;
-use snowlib::{DeployStrategy, Flake, Result};
+use snowlib::{DeployStrategy, Flake, NixBackend, Result};
 use std::future::Future;
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
@@ -99,11 +99,6 @@ pub struct DeployArgs {
     /// phase-based deployment and runs all hosts in parallel (respecting concurrency limit).
     #[arg(long)]
     pub ignore_phases: bool,
-
-    #[cfg(debug_assertions)]
-    /// Path to fixture file for mock deployer (debug builds only)
-    #[arg(long, hide = true)]
-    pub mock_fixture: Option<String>,
 }
 
 impl DeployArgs {
@@ -155,14 +150,6 @@ impl DeployArgs {
         words
     }
 
-    /// Main entry point for the deploy command
-    ///
-    /// Orchestrates the entire deployment process by delegating to snowlib's `deploy()` function.
-    /// The CLI's only responsibilities are:
-    /// - Parse command-line arguments
-    /// - Create backend implementations and observer
-    /// - Call snowlib::deploy()
-    /// - Print results table
     pub async fn run(
         self,
         flake: &Flake,
@@ -177,20 +164,6 @@ impl DeployArgs {
             move || left_behind.report()
         });
 
-        // When using --mock-fixture, use the mock flake instead of the real one
-        #[cfg(debug_assertions)]
-        let mock_flake;
-        #[cfg(debug_assertions)]
-        let flake = if self.mock_fixture.is_some() {
-            // Use the mock flake bundled with the test fixtures
-            let mock_flake_path =
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-            mock_flake = Flake::new(Some(mock_flake_path.to_str().unwrap()))?;
-            &mock_flake
-        } else {
-            flake
-        };
-
         // Lives until the deployment ends: its links stop the GC from collecting the
         // hooks and systems built for this deployment
         let gc_roots = tempfile::Builder::new()
@@ -199,11 +172,7 @@ impl DeployArgs {
             .map_err(|source| snowlib::error::IoError::TempDir { source })?;
         let gc_roots_path = std::path::absolute(gc_roots.path())
             .map_err(|source| snowlib::error::IoError::TempDir { source })?;
-        let nix_backend = crate::backend_factory::create_deploy_nix_backend(
-            #[cfg(debug_assertions)]
-            &self.mock_fixture,
-            &gc_roots_path,
-        )?;
+        let nix_backend = snowlib::SystemNixBackend::new().with_gc_roots(gc_roots_path);
 
         let output_mode = if self.quiet {
             snowlib::OutputMode::Capture
@@ -211,18 +180,12 @@ impl DeployArgs {
             snowlib::OutputMode::Display
         };
 
-        let deploy_backend = crate::backend_factory::create_deploy_backend(
-            #[cfg(debug_assertions)]
-            &self.mock_fixture,
-            output_mode,
-        )?;
-        let reboot_backend = crate::backend_factory::create_reboot_backend(
-            self.user.as_deref(),
-            self.reboot_timeout,
-        )?;
+        let deploy_backend = snowlib::SshDeployBackend::new().with_output_mode(output_mode);
+        let reboot_backend =
+            snowlib::SystemRebootBackend::default().with_reboot_max_wait(self.reboot_timeout);
         let hostnames = with_spinner(
             "Finding the hosts to deploy",
-            self.selection.resolve(flake, nix_backend.as_ref()),
+            self.selection.resolve(flake, &nix_backend),
         )
         .await?;
         let hosts = with_spinner(
@@ -255,14 +218,12 @@ impl DeployArgs {
             concurrency: self.concurrency as usize,
             ignore_phases: self.ignore_phases,
             output_mode,
-            ssh_user: self.user.clone(),
+            ssh_user: self.user,
             allow_reboot: !self.skip_reboot,
             redeploy: self.redeploy,
         };
 
-        // Create hook executor from host metadata
-        let hook_backend =
-            crate::backend_factory::create_hook_backend(self.user.clone(), output_mode);
+        let hook_backend = std::sync::Arc::new(snowlib::SystemHookBackend::new(None, output_mode));
         let hooks_by_host = hosts
             .iter()
             .map(|h| (h.name.clone(), h.hooks.clone()))
@@ -271,15 +232,14 @@ impl DeployArgs {
 
         let deploy_ctx = snowlib::DeployContext::new(
             flake,
-            nix_backend.as_ref(),
-            deploy_backend.as_ref(),
+            &nix_backend,
+            &deploy_backend,
             &reboot_backend,
             &config,
             &observer,
             Some(&hook_executor),
         );
 
-        // Execute the deployment - snowlib handles everything!
         let results = snowlib::deploy(&deploy_ctx, hosts).await?;
 
         summary::print_summary(&results);
@@ -295,177 +255,9 @@ impl DeployArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snowlib::{
-        ActivationMode, DeployBackend, DeployStrategy, DeployTarget, DeploymentFixture,
-        HostFixture, MockDeployBackend, OperationFixture, StorePath, SystemType,
-    };
-
     #[test]
     fn test_waiting_style_has_a_valid_template() {
         drop(styles::waiting_style());
-    }
-
-    #[tokio::test]
-    async fn test_mock_deploy_backend_success() {
-        let deployer = MockDeployBackend::new();
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "test.example.com".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test".to_string());
-
-        assert!(deployer.copy_closure(&target, &store_path).await.is_ok());
-        assert!(deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS
-            )
-            .await
-            .is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_mock_deploy_backend_with_failure() {
-        let deployer = MockDeployBackend::new().with_failures(vec!["fail.example.com".to_string()]);
-
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "fail.example.com".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test".to_string());
-
-        assert!(deployer.copy_closure(&target, &store_path).await.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_mock_deploy_backend_from_fixture() {
-        let fixture = DeploymentFixture {
-            name: "Test deployment".to_string(),
-            description: Some("Test scenario".to_string()),
-            failures: std::collections::HashMap::new(),
-            hosts: vec![HostFixture {
-                hostname: "hedgehog.example.com".to_string(),
-                metadata: None,
-                build: None,
-                copy_closure: OperationFixture {
-                    success: true,
-                    stdout: "copying...\n".to_string(),
-                    stderr: "".to_string(),
-                    duration_ms: 10,
-                },
-                activate: OperationFixture {
-                    success: true,
-                    stdout: "activating...\n".to_string(),
-                    stderr: "".to_string(),
-                    duration_ms: 5,
-                },
-            }],
-        };
-
-        let deployer = MockDeployBackend::from_fixture(fixture);
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "hedgehog.example.com".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test".to_string());
-
-        assert!(deployer.copy_closure(&target, &store_path).await.is_ok());
-        assert!(deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS
-            )
-            .await
-            .is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_mock_deploy_backend_from_file() {
-        use std::path::PathBuf;
-
-        let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/deploy_scenarios/success.json");
-
-        let deployer = MockDeployBackend::from_file(&fixture_path).unwrap();
-
-        // Test with hedgehog
-        let target = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "hedgehog.example.com".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test".to_string());
-
-        assert!(deployer.copy_closure(&target, &store_path).await.is_ok());
-        assert!(deployer
-            .activate(
-                &target,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS
-            )
-            .await
-            .is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_mock_deploy_backend_partial_failure() {
-        use std::path::PathBuf;
-
-        let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/deploy_scenarios/partial_failure.json");
-
-        let deployer = MockDeployBackend::from_file(&fixture_path).unwrap();
-
-        // Hedgehog should succeed
-        let target_hedgehog = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "hedgehog.example.com".to_string(),
-            port: None,
-        };
-        let store_path = StorePath::new("/nix/store/test".to_string());
-
-        assert!(deployer
-            .copy_closure(&target_hedgehog, &store_path)
-            .await
-            .is_ok());
-        assert!(deployer
-            .activate(
-                &target_hedgehog,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS
-            )
-            .await
-            .is_ok());
-
-        // Nuthatch should fail on activation
-        let target_nuthatch = DeployTarget {
-            user: Some("root".to_string()),
-            hostname: "nuthatch.example.com".to_string(),
-            port: None,
-        };
-
-        assert!(deployer
-            .copy_closure(&target_nuthatch, &store_path)
-            .await
-            .is_ok());
-        assert!(deployer
-            .activate(
-                &target_nuthatch,
-                &store_path,
-                ActivationMode::Switch,
-                SystemType::NixOS
-            )
-            .await
-            .is_err());
     }
 
     fn try_deploy_args(flags: &[&str]) -> std::result::Result<DeployArgs, clap::Error> {

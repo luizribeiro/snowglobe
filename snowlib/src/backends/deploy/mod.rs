@@ -1,7 +1,7 @@
 mod common;
 mod failing_units;
 mod local;
-#[cfg(any(debug_assertions, test, feature = "test-utils"))]
+#[cfg(any(test, feature = "test-utils"))]
 mod mock;
 mod ssh;
 mod target;
@@ -9,7 +9,7 @@ mod target;
 pub use common::*;
 pub use failing_units::{activate_reporting_failed_units, units_failed, UnitsFailed};
 pub use local::LocalDeployBackend;
-#[cfg(any(debug_assertions, test, feature = "test-utils"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub use mock::{
     BuildFixture, DeploymentFixture, FailureSpec, HostFixture, MetadataFixture, MockDeployBackend,
     OperationFixture,

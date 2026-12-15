@@ -1,8 +1,8 @@
-#[cfg(any(debug_assertions, test, feature = "test-utils"))]
+#[cfg(any(test, feature = "test-utils"))]
 mod mock;
 mod system;
 
-#[cfg(any(debug_assertions, test, feature = "test-utils"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub use mock::MockHookBackend;
 pub use system::SystemHookBackend;
 

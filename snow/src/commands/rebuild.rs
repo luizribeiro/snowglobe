@@ -6,8 +6,8 @@ use clap::Args;
 use console::style;
 use snowlib::{
     activate_reporting_failed_units, ActivationMode, DeployTarget, Flake, LocalDeployBackend,
-    LocalRebootBackend, PipelineStep, RebootBackend, RebootCheck, Result, Sudo, SudoPrompt,
-    SudoTerminal, SystemType,
+    LocalRebootBackend, NixBackend, PipelineStep, RebootBackend, RebootCheck, Result, Sudo,
+    SudoPrompt, SudoTerminal, SystemType,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,11 +47,6 @@ pub struct RebuildArgs {
     /// Suppress subprocess output
     #[arg(short, long)]
     pub quiet: bool,
-
-    #[cfg(debug_assertions)]
-    /// Path to fixture file for mock backend (debug builds only)
-    #[arg(long, hide = true)]
-    pub mock_fixture: Option<String>,
 }
 
 impl RebuildArgs {
@@ -160,10 +155,7 @@ impl RebuildArgs {
         let system_type = SystemType::detect_current();
         self.check_mode(hostname, system_type)?;
 
-        let nix_backend = crate::backend_factory::create_nix_backend(
-            #[cfg(debug_assertions)]
-            &self.mock_fixture,
-        )?;
+        let nix_backend = snowlib::SystemNixBackend::new();
 
         let output_mode = if self.quiet {
             snowlib::OutputMode::Capture
@@ -443,8 +435,6 @@ mod tests {
             skip_reboot,
             force,
             quiet: false,
-            #[cfg(debug_assertions)]
-            mock_fixture: None,
         }
     }
 
@@ -529,8 +519,6 @@ mod tests {
             skip_reboot: false,
             force: false,
             quiet: false,
-            #[cfg(debug_assertions)]
-            mock_fixture: None,
         };
 
         assert_eq!(args.activation_mode(), ActivationMode::Switch);
@@ -547,8 +535,6 @@ mod tests {
             skip_reboot: false,
             force: false,
             quiet: false,
-            #[cfg(debug_assertions)]
-            mock_fixture: None,
         };
 
         assert_eq!(args.activation_mode(), ActivationMode::Boot);
@@ -565,8 +551,6 @@ mod tests {
             skip_reboot: false,
             force: false,
             quiet: false,
-            #[cfg(debug_assertions)]
-            mock_fixture: None,
         };
 
         assert_eq!(args.activation_mode(), ActivationMode::DryActivate);
@@ -583,8 +567,6 @@ mod tests {
             skip_reboot: false,
             force: false,
             quiet: false,
-            #[cfg(debug_assertions)]
-            mock_fixture: None,
         };
 
         assert_eq!(args.resolve_hostname().unwrap(), "myhost");

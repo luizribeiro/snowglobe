@@ -9,6 +9,12 @@ options.
 
 ## [Unreleased]
 
+### Changed
+
+- The `snow` CLI now runs the same deployment code in debug and release builds.
+  Deployment tests supply fake `nix` and `ssh` commands. The hidden
+  `--mock-fixture` option has been removed.
+
 ## [0.1.0] - YYYY-MM-DD
 
 First release. snowglobe is pre-1.0: the CLI, module options and flake

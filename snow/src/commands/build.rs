@@ -21,11 +21,6 @@ pub struct BuildArgs {
     /// Maximum number of hosts to build in parallel (must be at least 1)
     #[arg(long, default_value = "3", value_parser = clap::value_parser!(u32).range(1..))]
     pub concurrency: u32,
-
-    #[cfg(debug_assertions)]
-    /// Path to fixture file for mock backend (debug builds only)
-    #[arg(long, hide = true)]
-    pub mock_fixture: Option<String>,
 }
 
 #[derive(Debug)]
@@ -82,10 +77,7 @@ fn totals(results: &[BuildResult]) -> String {
 
 impl BuildArgs {
     pub async fn run(self, flake: &Flake) -> Result<()> {
-        let nix_backend = crate::backend_factory::create_hookless_nix_backend(
-            #[cfg(debug_assertions)]
-            &self.mock_fixture,
-        )?;
+        let nix_backend = snowlib::SystemNixBackend::new().without_hooks();
 
         let output_mode = if self.quiet {
             OutputMode::Capture
@@ -93,7 +85,7 @@ impl BuildArgs {
             OutputMode::Inherit
         };
 
-        let hostnames = self.selection.resolve(flake, nix_backend.as_ref()).await?;
+        let hostnames = self.selection.resolve(flake, &nix_backend).await?;
 
         let host_metadata = nix_backend.load_host_metadata(flake, &hostnames).await?;
 
@@ -106,7 +98,7 @@ impl BuildArgs {
 
         // Use semaphore for concurrency control
         let semaphore = Arc::new(Semaphore::new(self.concurrency as usize));
-        let nix_backend: Arc<dyn NixBackend> = nix_backend.into();
+        let nix_backend = Arc::new(nix_backend);
         let mut futures = FuturesUnordered::new();
 
         for metadata in host_metadata {

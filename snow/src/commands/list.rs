@@ -1,7 +1,7 @@
 use crate::host_selection::HostSelectionArgs;
 use clap::Args;
 use serde::Serialize;
-use snowlib::{Flake, HostMetadata, RebootPolicy, Result};
+use snowlib::{Flake, HostMetadata, NixBackend, RebootPolicy, Result};
 use tabled::settings::{Padding, Style};
 use tabled::{Table, Tabled};
 
@@ -15,23 +15,15 @@ pub struct ListArgs {
     /// Print the hosts and their deploy settings as a JSON array
     #[arg(long)]
     pub json: bool,
-
-    #[cfg(debug_assertions)]
-    /// Path to fixture file for mock backend (debug builds only)
-    #[arg(long, hide = true)]
-    pub mock_fixture: Option<String>,
 }
 
 impl ListArgs {
     pub async fn run(self, flake: &Flake) -> Result<()> {
-        let nix_backend = crate::backend_factory::create_hookless_nix_backend(
-            #[cfg(debug_assertions)]
-            &self.mock_fixture,
-        )?;
+        let nix_backend = snowlib::SystemNixBackend::new().without_hooks();
 
         let hostnames = self
             .selection
-            .resolve_for_listing(flake, nix_backend.as_ref())
+            .resolve_for_listing(flake, &nix_backend)
             .await?;
         let hosts = nix_backend.load_host_metadata(flake, &hostnames).await?;
 

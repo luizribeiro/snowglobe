@@ -45,11 +45,11 @@ pub use process::OutputMode;
 pub use reboot::RebootPolicy;
 pub use sudo::{Prompts, Sudo, SudoPrompt, SudoTerminal};
 
-#[cfg(any(debug_assertions, feature = "test-utils"))]
+#[cfg(feature = "test-utils")]
 pub use backends::deploy::{DeploymentFixture, HostFixture, MockDeployBackend, OperationFixture};
-#[cfg(any(debug_assertions, feature = "test-utils"))]
+#[cfg(feature = "test-utils")]
 pub use backends::hook::MockHookBackend;
-#[cfg(any(debug_assertions, feature = "test-utils"))]
+#[cfg(feature = "test-utils")]
 pub use backends::nix::MockNixBackend;
-#[cfg(any(debug_assertions, feature = "test-utils"))]
+#[cfg(feature = "test-utils")]
 pub use backends::reboot::MockRebootBackend;

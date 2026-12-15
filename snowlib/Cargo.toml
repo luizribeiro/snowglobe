@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-# Mock backends and fixtures for other crates' tests; debug builds always have them
+# In-memory backends for tests in the CLI crate
 test-utils = []
 
 [dependencies]
