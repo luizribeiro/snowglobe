@@ -2,11 +2,9 @@ use crate::marks;
 use crate::plural::plural;
 use clap::Args;
 use console::style;
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::{stream, StreamExt};
 use snowlib::error::summary::error_summary;
 use snowlib::{Flake, NixBackend, OutputMode, Result, StorePath};
-use std::sync::Arc;
-use tokio::sync::Semaphore;
 
 /// Build the NixOS and nix-darwin configurations of one or more hosts
 #[derive(Debug, Args)]
@@ -24,9 +22,9 @@ pub struct BuildArgs {
 }
 
 #[derive(Debug)]
-pub struct BuildResult {
-    pub hostname: String,
-    pub result: Result<StorePath>,
+struct BuildResult {
+    hostname: String,
+    result: Result<StorePath>,
 }
 
 /// Each host's outcome and the totals, worded like `snow deploy`'s report.
@@ -96,31 +94,14 @@ impl BuildArgs {
             self.concurrency
         );
 
-        // Use semaphore for concurrency control
-        let semaphore = Arc::new(Semaphore::new(self.concurrency as usize));
-        let nix_backend = Arc::new(nix_backend);
-        let mut futures = FuturesUnordered::new();
-
-        for metadata in host_metadata {
-            let sem = Arc::clone(&semaphore);
-            let nix_backend = Arc::clone(&nix_backend);
-            let hostname = metadata.name.clone();
-            let system_type = metadata.system_type;
-            let flake = flake.clone();
-
-            futures.push(async move {
-                let _permit = sem.acquire().await.expect("semaphore closed");
-                let result = nix_backend
-                    .build_host(&flake, &hostname, system_type, output_mode)
-                    .await;
-                BuildResult { hostname, result }
-            });
-        }
-
-        let mut results = Vec::new();
-        while let Some(result) = futures.next().await {
-            results.push(result);
-        }
+        let results = build_hosts(
+            &nix_backend,
+            flake,
+            host_metadata,
+            output_mode,
+            self.concurrency as usize,
+        )
+        .await;
 
         if !results.is_empty() {
             println!("\n{}", report(&results));
@@ -131,6 +112,28 @@ impl BuildArgs {
             None => Ok(()),
         }
     }
+}
+
+async fn build_hosts(
+    nix_backend: &dyn NixBackend,
+    flake: &Flake,
+    host_metadata: Vec<snowlib::HostMetadata>,
+    output_mode: OutputMode,
+    concurrency: usize,
+) -> Vec<BuildResult> {
+    stream::iter(host_metadata)
+        .map(|host| async move {
+            let result = nix_backend
+                .build_host(flake, &host.name, host.system_type, output_mode)
+                .await;
+            BuildResult {
+                hostname: host.name,
+                result,
+            }
+        })
+        .buffer_unordered(concurrency)
+        .collect()
+        .await
 }
 
 fn failure_error(results: &[BuildResult]) -> Option<snowlib::error::DeployError> {
@@ -153,6 +156,34 @@ mod tests {
     use super::*;
     use crate::test_utils::{fixtures_dir, snow_cmd, snow_cmd_on};
     use predicates::prelude::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn builds_fill_the_available_slots_and_keep_going_after_failure() {
+        use tokio::time::{Duration, Instant};
+        let names = ["alpha", "bravo", "charlie"];
+        let backend = snowlib::MockNixBackend::new()
+            .with_hosts(&names)
+            .with_build_failures(vec!["alpha".into()])
+            .with_build_delays(
+                names
+                    .map(|name| (name.to_owned(), Duration::from_secs(1)))
+                    .into(),
+            );
+        let flake = Flake::new(Some(fixtures_dir().to_str().unwrap())).unwrap();
+        let hosts = backend
+            .load_host_metadata(&flake, &names.map(String::from))
+            .await
+            .unwrap();
+
+        let start = Instant::now();
+        let results = build_hosts(&backend, &flake, hosts, OutputMode::Capture, 2).await;
+        // Three one-second builds in two slots must take two rounds of virtual time.
+        assert_eq!(start.elapsed(), Duration::from_secs(2));
+        assert_eq!(results.len(), 3);
+        for result in results {
+            assert_eq!(result.result.is_err(), result.hostname == "alpha");
+        }
+    }
 
     fn build_result(hostname: &str, ok: bool) -> BuildResult {
         BuildResult {

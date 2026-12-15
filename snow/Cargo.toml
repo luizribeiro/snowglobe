@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "signa
 tempfile = "3.8"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 snowlib = { path = "../snowlib", features = ["test-utils"] }
 assert_cmd = "2.0"
 predicates = "3.1"
